@@ -119,4 +119,24 @@ public class BadgeControllerTests
         // Act & Assert
         Assert.ThrowsExactly<ValidationException>(() => _controller.AssignShameBadges(DateTime.Today.AddDays(-30), DateTime.Today));
     }
+
+    /// <summary>The member sees their own badges as rows, and the trainer sees the shame badges with the member name.</summary>
+    [TestMethod]
+    public void GetMyBadges_AndShameRows_ReturnRows()
+    {
+        // Arrange
+        _session.CurrentUser = new Trainer();
+        _controller.AssignShameBadges(DateTime.Today.AddDays(-30), DateTime.Today);
+        _session.CurrentUser = _users.GetById(1);
+
+        // Act
+        List<BadgeRow> mine = _controller.GetMyBadges();
+        List<ShameRow> shame = _controller.GetShameRows();
+
+        // Assert
+        Assert.AreEqual(2, mine.Count);
+        Assert.AreEqual("Shame", mine[0].Type);
+        Assert.AreEqual(2, shame.Count);
+        Assert.AreEqual("Maria", shame[0].Member);
+    }
 }
