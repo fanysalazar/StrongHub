@@ -1,138 +1,114 @@
-﻿using System.Globalization;
 using StrongHub.Data;
 using StrongHub.Models;
 
 namespace StrongHub.Controllers;
 
-/// <summary>One row of the visit history shown in the view.</summary>
-public record VisitRow(int Id, string Date, string ClassName);
-
-/// <summary>Outcome of registering a visit.</summary>
-public record VisitResult(Visit Visit, int VisitsThisWeek, bool RestRecommended);
-
-/// <summary>Data sent to subscribers when a member reaches the weekly visit limit.</summary>
-public class WeeklyRestEventArgs : EventArgs
-{
-    public WeeklyRestEventArgs(int userId, string memberName, DateOnly weekStart, int visits)
-    {
-        UserId = userId;
-        MemberName = memberName;
-        WeekStart = weekStart;
-        Visits = visits;
-    }
-
-    public int UserId { get; }
-    public string MemberName { get; }
-    public DateOnly WeekStart { get; }
-    public int Visits { get; }
-}
-
-/// <summary>Registers visits of the logged-in member and counts them per week.</summary>
+/// <summary>
+/// Registers the visits of the logged member to gym classes.
+/// </summary>
 public class VisitController
 {
-    public const int RestThreshold = 5;
+    private readonly IRepository<Visit> _visits;
+    private readonly NotificationController _notifications;
+    private readonly Session _session;
 
-    private readonly IVisitRepository _visits;
-    private readonly IRepository<GymClass> _classes;
-    private readonly SessionContext _session;
-    private readonly Func<DateOnly> _today;
-
-    public VisitController(
-        IVisitRepository visits,
-        IRepository<GymClass> classes,
-        SessionContext session,
-        Func<DateOnly>? today = null)
+    /// <summary>Creates the controller with the data it needs.</summary>
+    public VisitController(IRepository<Visit> visits, NotificationController notifications, Session session)
     {
         _visits = visits;
-        _classes = classes;
+        _notifications = notifications;
         _session = session;
-        _today = today ?? (() => DateOnly.FromDateTime(DateTime.Today));
     }
 
-    /// <summary>Raised when a member reaches 5 visits in the same week (the timeline will listen to it).</summary>
-    public event EventHandler<WeeklyRestEventArgs>? RestRecommended;
-
-    public bool CanRegister => _session.CurrentUser is BasicUser;
-
-    public DateOnly Today => _today();
-
-    public IReadOnlyList<string> GetClassNames() =>
-        _classes.GetAll().OrderBy(gymClass => gymClass.Id).Select(gymClass => gymClass.Name).ToList();
-
-    /// <summary>Validates and saves a visit. Throws ValidationException if it breaks a rule.</summary>
-    public VisitResult Register(string className, DateOnly date)
+    /// <summary>
+    /// Saves a visit. No future dates and no same class twice on the same day.
+    /// When the member reaches exactly 5 visits in the week (Monday to Sunday)
+    /// a "Rest" notification is created.
+    /// </summary>
+    /// <returns>Number of visits of that week, including this one.</returns>
+    public int RegisterVisit(string className, DateTime date)
     {
-        BasicUser member = _session.CurrentUser as BasicUser
-                           ?? throw new ValidationException("Only members can register visits.");
-
-        GymClass gymClass = FindClass(className);
-
-        if (date > Today)
+        BasicUser member = _session.GetMember();
+        if (member == null)
         {
-            throw new ValidationException("The visit date cannot be in the future.");
+            throw new ValidationException("Only members can register visits.");
+        }
+        if (string.IsNullOrWhiteSpace(className))
+        {
+            throw new ValidationException("Select a class.");
+        }
+        if (date.Date > DateTime.Today)
+        {
+            throw new ValidationException("The date cannot be in the future.");
+        }
+        foreach (Visit v in _visits.GetAll())
+        {
+            if (v.UserId == member.Id && v.ClassName == className && v.Date.Date == date.Date)
+            {
+                throw new ValidationException("That visit is already registered.");
+            }
         }
 
-        bool duplicated = _visits.GetByUser(member.Id)
-            .Any(visit => visit.Date == date && SameText(visit.ClassName, gymClass.Name));
-        if (duplicated)
-        {
-            throw new ValidationException($"You already registered {gymClass.Name} on {date:yyyy-MM-dd}.");
-        }
-
-        var visit = new Visit { UserId = member.Id, ClassName = gymClass.Name, Date = date };
+        Visit visit = new Visit();
+        visit.UserId = member.Id;
+        visit.ClassName = className;
+        visit.Date = date.Date;
         _visits.Add(visit);
 
-        int visitsInWeek = CountVisitsInWeekOf(member.Id, date);
-        bool restRecommended = visitsInWeek == RestThreshold;
-
-        if (restRecommended)
+        int total = CountWeek(member.Id, date);
+        if (total == 5)
         {
-            RestRecommended?.Invoke(this,
-                new WeeklyRestEventArgs(member.Id, member.Name, WeekHelper.StartOfWeek(date), visitsInWeek));
+            _notifications.Add(member.Username, "Rest", "You already trained 5 times this week. Remember to rest.");
         }
-
-        return new VisitResult(visit, visitsInWeek, restRecommended);
+        return total;
     }
 
-    /// <summary>Visit history of the logged-in member, newest first. Trainers get an empty list.</summary>
-    public IReadOnlyList<VisitRow> GetHistoryRows()
+    /// <summary>Visits of the logged member in the current week.</summary>
+    public int CountThisWeek()
     {
-        if (_session.CurrentUser is not BasicUser member)
+        BasicUser member = _session.GetMember();
+        if (member == null)
         {
-            return Array.Empty<VisitRow>();
+            return 0;
         }
-
-        return _visits.GetByUser(member.Id)
-            .Select(visit => new VisitRow(
-                visit.Id,
-                visit.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                visit.ClassName))
-            .ToList();
+        return CountWeek(member.Id, DateTime.Today);
     }
 
-    public string GetWeekSummary()
+    /// <summary>Returns the visits of the logged member, newest first.</summary>
+    public List<VisitRow> GetHistory()
     {
-        if (_session.CurrentUser is not BasicUser member)
+        List<Visit> mine = new List<Visit>();
+        BasicUser member = _session.GetMember();
+        if (member != null)
         {
-            return "Visit tracking is available for members.";
+            foreach (Visit v in _visits.GetAll())
+            {
+                if (v.UserId == member.Id)
+                {
+                    mine.Add(v);
+                }
+            }
         }
+        mine.Sort((a, b) => b.Date.CompareTo(a.Date));
 
-        int count = CountVisitsInWeekOf(member.Id, Today);
-        return $"Visits this week: {count} (rest day recommended at {RestThreshold})";
+        List<VisitRow> rows = new List<VisitRow>();
+        foreach (Visit v in mine)
+        {
+            VisitRow row = new VisitRow();
+            row.Date = v.Date.ToString("yyyy-MM-dd");
+            row.Class = v.ClassName;
+            rows.Add(row);
+        }
+        return rows;
     }
 
-    private int CountVisitsInWeekOf(int userId, DateOnly date)
+    /// <summary>Counts the visits of a member in the Monday-Sunday week that contains the date.</summary>
+    private int CountWeek(int userId, DateTime date)
     {
-        DateOnly weekStart = WeekHelper.StartOfWeek(date);
-        DateOnly weekEnd = weekStart.AddDays(6);
-
-        return _visits.GetByUser(userId).Count(visit => visit.Date >= weekStart && visit.Date <= weekEnd);
+        // DayOfWeek: Sunday = 0 ... Saturday = 6. This formula gives 0 for Monday and 6 for Sunday.
+        int daysSinceMonday = ((int)date.DayOfWeek + 6) % 7;
+        DateTime monday = date.Date.AddDays(-daysSinceMonday);
+        DateTime sunday = monday.AddDays(6);
+        return VisitCounter.Count(_visits.GetAll(), userId, monday, sunday);
     }
-
-    private GymClass FindClass(string className) =>
-        _classes.GetAll().FirstOrDefault(gymClass => SameText(gymClass.Name, className.Trim()))
-        ?? throw new ValidationException("Select a valid gym class.");
-
-    private static bool SameText(string first, string second) =>
-        string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
 }

@@ -1,0 +1,28 @@
+@page "/my-routine"
+@inherits AuthPage
+@inject HistoryController History
+
+<h2>My current routine</h2>
+@if (_routines.Count == 0)
+{
+    <p class="text-muted">You have no active routine today.</p>
+}
+@foreach (Routine routine in _routines)
+{
+    <h5 class="mt-3">@routine.Name (@routine.StartDate.ToString("yyyy-MM-dd") to @routine.EndDate.ToString("yyyy-MM-dd"))</h5>
+    <SimpleTable Items="routine.Exercises" Hide="@(new string[] { "Id", "RoutineId" })" />
+}
+
+@code {
+    private List<Routine> _routines = new List<Routine>();
+
+    /// <summary>Loads the routines that are active today.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged)
+        {
+            _routines = History.GetCurrentRoutines();
+        }
+    }
+}

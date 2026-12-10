@@ -1,0 +1,52 @@
+@page "/shame"
+@inherits AuthPage
+@inject BadgeController BadgeCtl
+
+<h2>Shame badges</h2>
+<Message Text="@_message" IsError="_isError" />
+<div class="row g-2 mb-3" style="max-width:700px">
+    <div class="col"><input type="date" class="form-control" @bind="_start" /></div>
+    <div class="col"><input type="date" class="form-control" @bind="_end" /></div>
+    <div class="col-auto"><button class="btn btn-primary" @onclick="Evaluate">Evaluate and assign</button></div>
+</div>
+<SimpleTable Items="_rows" />
+
+@code {
+    private DateTime _start = DateTime.Today.AddDays(-30);
+    private DateTime _end = DateTime.Today;
+    private List<ShameRow> _rows = new List<ShameRow>();
+    private string _message = "";
+    private bool _isError;
+
+    /// <summary>Loads the existing shame badges. Only trainers can use this page.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged && !Session.IsTrainer())
+        {
+            Nav.NavigateTo("/");
+            return;
+        }
+        if (IsLogged)
+        {
+            _rows = BadgeCtl.GetShameRows();
+        }
+    }
+
+    /// <summary>Gives the shame badges of the chosen period.</summary>
+    private void Evaluate()
+    {
+        try
+        {
+            int created = BadgeCtl.AssignShameBadges(_start, _end);
+            _message = "New shame badges: " + created;
+            _isError = false;
+            _rows = BadgeCtl.GetShameRows();
+        }
+        catch (ValidationException ex)
+        {
+            _message = ex.Message;
+            _isError = true;
+        }
+    }
+}

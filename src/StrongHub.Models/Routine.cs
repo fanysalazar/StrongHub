@@ -1,22 +1,28 @@
-﻿namespace StrongHub.Models;
+namespace StrongHub.Models;
 
-/// <summary>One exercise inside a routine.</summary>
-public class Exercise
-{
-    public string Name { get; set; } = string.Empty;
-    public int Sets { get; set; }
-    public int Reps { get; set; }
-    public double WeightKg { get; set; }
-}
-
-/// <summary>A workout plan that a trainer creates for a member.</summary>
+/// <summary>
+/// A training routine that a trainer creates for a member.
+/// </summary>
 public class Routine : IEntity
 {
+    /// <summary>Unique number of the routine.</summary>
     public int Id { get; set; }
+
+    /// <summary>Member that owns the routine.</summary>
     public int UserId { get; set; }
+
+    /// <summary>Trainer that created the routine.</summary>
     public int TrainerId { get; set; }
-    public string Name { get; set; } = string.Empty;
-    public DateOnly StartDate { get; set; }
-    public DateOnly EndDate { get; set; }
-    public List<Exercise> Exercises { get; set; } = new();
+
+    /// <summary>Name of the routine.</summary>
+    public string Name { get; set; }
+
+    /// <summary>First day of the routine.</summary>
+    public DateTime StartDate { get; set; }
+
+    /// <summary>Last day of the routine.</summary>
+    public DateTime EndDate { get; set; }
+
+    /// <summary>Exercises that belong to the routine.</summary>
+    public List<Exercise> Exercises { get; set; } = new List<Exercise>();
 }

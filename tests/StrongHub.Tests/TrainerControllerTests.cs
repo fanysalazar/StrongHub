@@ -1,85 +1,101 @@
-﻿using StrongHub.Controllers;
+using StrongHub.Controllers;
 using StrongHub.Models;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StrongHub.Tests;
 
+/// <summary>Tests for the list of trainers and for choosing a trainer.</summary>
+[TestClass]
 public class TrainerControllerTests
 {
-    private readonly InMemoryRepository<Trainer> _trainers = new();
-    private readonly InMemoryRepository<BasicUser> _users = new();
-    private readonly SessionContext _session = new();
+    private readonly InMemoryRepository<Trainer> _trainers = new InMemoryRepository<Trainer>();
+    private readonly InMemoryRepository<BasicUser> _users = new InMemoryRepository<BasicUser>();
+    private readonly Session _session = new Session();
     private readonly TrainerController _controller;
 
+    /// <summary>Creates a personal trainer, a gym trainer and a member who is logged in.</summary>
     public TrainerControllerTests()
     {
-        _trainers.Add(new Trainer { Name = "Zoe", Username = "zoe", Type = TrainerType.Gym });
-        _trainers.Add(new Trainer { Name = "Ana", Username = "ana", Type = TrainerType.Personal });
-        _users.Add(new BasicUser { Name = "Member", Username = "member" });
+        Trainer personal = new Trainer();
+        personal.Name = "Ana";
+        personal.Type = "Personal";
+        _trainers.Add(personal);
+        Trainer gym = new Trainer();
+        gym.Name = "Luis";
+        gym.Type = "Gym";
+        _trainers.Add(gym);
+
+        BasicUser member = new BasicUser();
+        member.Name = "Maria";
+        member.Username = "maria";
+        _users.Add(member);
+        _session.CurrentUser = member;
+
         _controller = new TrainerController(_trainers, _users, _session);
     }
 
-    private void SignInMember() => _session.SignIn(_users.GetAll()[0]);
-
-    [Fact]
-    public void GetTrainerRows_NoFilter_ReturnsAllSortedByName()
+    /// <summary>The filter "All" returns every trainer.</summary>
+    [TestMethod]
+    public void GetTrainers_All_ReturnsEveryTrainer()
     {
-        IReadOnlyList<TrainerRow> rows = _controller.GetTrainerRows();
+        // Act
+        List<TrainerRow> rows = _controller.GetTrainers("All");
 
-        Assert.Equal(2, rows.Count);
-        Assert.Equal("Ana", rows[0].Name);
+        // Assert
+        Assert.AreEqual(2, rows.Count);
     }
 
-    [Fact]
-    public void GetTrainerRows_FilterByType_ReturnsOnlyThatType()
+    /// <summary>The filter "Personal" returns only personal trainers.</summary>
+    [TestMethod]
+    public void GetTrainers_Personal_ReturnsOnlyPersonal()
     {
-        IReadOnlyList<TrainerRow> rows = _controller.GetTrainerRows(TrainerType.Gym);
+        // Act
+        List<TrainerRow> rows = _controller.GetTrainers("Personal");
 
-        Assert.Single(rows);
-        Assert.Equal("Gym", rows[0].Type);
+        // Assert
+        Assert.AreEqual(1, rows.Count);
+        Assert.AreEqual("Ana", rows[0].Name);
     }
 
-    [Fact]
-    public void AssignTrainer_Member_SavesTrainerId()
+    /// <summary>A member can choose a trainer and the choice is saved.</summary>
+    [TestMethod]
+    public void AssignTrainer_Valid_SavesTrainerAndText()
     {
-        SignInMember();
-
-        _controller.AssignTrainer(1);
-
-        Assert.Equal(1, _users.GetById(1)!.TrainerId);
-    }
-
-    [Fact]
-    public void AssignTrainer_UnknownTrainer_ThrowsValidationException()
-    {
-        SignInMember();
-
-        Assert.Throws<ValidationException>(() => _controller.AssignTrainer(99));
-    }
-
-    [Fact]
-    public void AssignTrainer_AsTrainer_ThrowsValidationException()
-    {
-        _session.SignIn(_trainers.GetAll()[0]);
-
-        Assert.False(_controller.CanAssign);
-        Assert.Throws<ValidationException>(() => _controller.AssignTrainer(1));
-    }
-
-    [Fact]
-    public void GetAssignedTrainerText_NoTrainer_SaysNoneAssigned()
-    {
-        SignInMember();
-
-        Assert.Equal("You have no trainer assigned.", _controller.GetAssignedTrainerText());
-    }
-
-    [Fact]
-    public void GetAssignedTrainerText_WithTrainer_ShowsNameAndType()
-    {
-        SignInMember();
+        // Act
         _controller.AssignTrainer(2);
 
-        Assert.Equal("Your trainer: Ana (Personal)", _controller.GetAssignedTrainerText());
+        // Assert
+        Assert.AreEqual(2, _users.GetById(1).TrainerId);
+        Assert.AreEqual("Your trainer: Luis (Gym)", _controller.GetCurrentTrainerText());
+    }
+
+    /// <summary>A trainer that does not exist is rejected.</summary>
+    [TestMethod]
+    public void AssignTrainer_UnknownTrainer_Throws()
+    {
+        // Act & Assert
+        Assert.ThrowsExactly<ValidationException>(() => _controller.AssignTrainer(99));
+    }
+
+    /// <summary>A trainer cannot choose a trainer.</summary>
+    [TestMethod]
+    public void AssignTrainer_AsTrainer_Throws()
+    {
+        // Arrange
+        _session.CurrentUser = _trainers.GetById(1);
+
+        // Act & Assert
+        Assert.ThrowsExactly<ValidationException>(() => _controller.AssignTrainer(2));
+    }
+
+    /// <summary>A member without trainer sees the message "You have no trainer yet."</summary>
+    [TestMethod]
+    public void GetCurrentTrainerText_NoTrainer_SaysSo()
+    {
+        // Act
+        string text = _controller.GetCurrentTrainerText();
+
+        // Assert
+        Assert.AreEqual("You have no trainer yet.", text);
     }
 }

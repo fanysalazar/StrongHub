@@ -1,64 +1,72 @@
-﻿using StrongHub.Data;
+using StrongHub.Data;
 using StrongHub.Models;
 
 namespace StrongHub.Controllers;
 
-/// <summary>One row of the trainers table shown in the view.</summary>
-public record TrainerRow(int Id, string Name, string Username, string Type);
-
-/// <summary>Lists trainers and assigns a trainer to the logged-in member.</summary>
+/// <summary>
+/// Shows the trainers and lets a member choose one.
+/// </summary>
 public class TrainerController
 {
     private readonly IRepository<Trainer> _trainers;
     private readonly IRepository<BasicUser> _users;
-    private readonly SessionContext _session;
+    private readonly Session _session;
 
-    public TrainerController(IRepository<Trainer> trainers, IRepository<BasicUser> users, SessionContext session)
+    /// <summary>Creates the controller with the data it needs.</summary>
+    public TrainerController(IRepository<Trainer> trainers, IRepository<BasicUser> users, Session session)
     {
         _trainers = trainers;
         _users = users;
         _session = session;
     }
 
-    /// <summary>Only members can have a trainer assigned.</summary>
-    public bool CanAssign => _session.CurrentUser is BasicUser;
-
-    /// <summary>Trainers sorted by name, optionally filtered by type.</summary>
-    public IReadOnlyList<TrainerRow> GetTrainerRows(TrainerType? type = null) =>
-        _trainers.GetAll()
-            .Where(trainer => type is null || trainer.Type == type)
-            .OrderBy(trainer => trainer.Name)
-            .Select(trainer => new TrainerRow(trainer.Id, trainer.Name, trainer.Username, trainer.Type.ToString()))
-            .ToList();
-
-    /// <summary>Text describing the trainer of the current member.</summary>
-    public string GetAssignedTrainerText()
+    /// <summary>Returns the trainers filtered by type: "All", "Personal" or "Gym".</summary>
+    public List<TrainerRow> GetTrainers(string type)
     {
-        if (_session.CurrentUser is not BasicUser member)
+        List<TrainerRow> rows = new List<TrainerRow>();
+        foreach (Trainer t in _trainers.GetAll())
         {
-            return "Trainer view (read only).";
+            if (type == "All" || t.Type == type)
+            {
+                TrainerRow row = new TrainerRow();
+                row.Id = t.Id;
+                row.Name = t.Name;
+                row.Type = t.Type;
+                rows.Add(row);
+            }
         }
-
-        Trainer? trainer = member.TrainerId is int id ? _trainers.GetById(id) : null;
-        return trainer is null
-            ? "You have no trainer assigned."
-            : $"Your trainer: {trainer.Name} ({trainer.Type})";
+        return rows;
     }
 
-    /// <summary>Assigns the trainer to the current member and saves it.</summary>
+    /// <summary>Assigns a trainer to the logged member and saves it.</summary>
     public void AssignTrainer(int trainerId)
     {
-        if (_session.CurrentUser is not BasicUser member)
+        BasicUser member = _session.GetMember();
+        if (member == null)
         {
-            throw new ValidationException("Only members can have a trainer assigned.");
+            throw new ValidationException("Only members can choose a trainer.");
         }
-
-        if (_trainers.GetById(trainerId) is null)
+        if (_trainers.GetById(trainerId) == null)
         {
-            throw new ValidationException("The selected trainer does not exist.");
+            throw new ValidationException("Select a trainer first.");
         }
-
         member.TrainerId = trainerId;
         _users.Update(member);
+    }
+
+    /// <summary>Text that says which trainer the logged member has.</summary>
+    public string GetCurrentTrainerText()
+    {
+        BasicUser member = _session.GetMember();
+        if (member == null || member.TrainerId == 0)
+        {
+            return "You have no trainer yet.";
+        }
+        Trainer trainer = _trainers.GetById(member.TrainerId);
+        if (trainer == null)
+        {
+            return "You have no trainer yet.";
+        }
+        return "Your trainer: " + trainer.Name + " (" + trainer.Type + ")";
     }
 }
