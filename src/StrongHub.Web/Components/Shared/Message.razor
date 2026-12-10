@@ -1,0 +1,15 @@
+@* Shows a message: green when it is ok, red when it is an error. *@
+@if (!string.IsNullOrEmpty(Text))
+{
+    <div class="alert @(IsError ? "alert-danger" : "alert-success")">@Text</div>
+}
+
+@code {
+    /// <summary>Text to show. Nothing is shown when it is empty.</summary>
+    [Parameter]
+    public string Text { get; set; }
+
+    /// <summary>true = red (error), false = green.</summary>
+    [Parameter]
+    public bool IsError { get; set; }
+}

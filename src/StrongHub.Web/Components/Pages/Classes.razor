@@ -1,0 +1,16 @@
+@page "/classes"
+@inherits AuthPage
+
+<h2>Gym classes</h2>
+<SimpleTable Items="_classes" Hide="@(new string[] { "Id" })" />
+
+@code {
+    private List<GymClass> _classes = new List<GymClass>();
+
+    /// <summary>Loads the classes.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _classes = GymClassController.GetClasses();
+    }
+}

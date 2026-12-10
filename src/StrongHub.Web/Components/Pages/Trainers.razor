@@ -1,0 +1,66 @@
+@page "/trainers"
+@inherits AuthPage
+@inject TrainerController TrainerCtl
+
+<h2>Trainers</h2>
+@if (!Session.IsTrainer())
+{
+    <p>@_current</p>
+}
+<Message Text="@_message" IsError="_isError" />
+<select class="form-select mb-2" style="max-width:200px" @bind="_type" @bind:after="Load">
+    <option value="All">All</option>
+    <option value="Personal">Personal</option>
+    <option value="Gym">Gym</option>
+</select>
+
+<SimpleTable Items="_rows" Hide="@(new string[] { "Id" })">
+    <Actions Context="row">
+        @if (!Session.IsTrainer())
+        {
+            <button class="btn btn-sm btn-outline-primary" @onclick="() => Choose(row.Id)">Choose</button>
+        }
+    </Actions>
+</SimpleTable>
+
+@code {
+    private string _type = "All";
+    private List<TrainerRow> _rows = new List<TrainerRow>();
+    private string _current = "";
+    private string _message = "";
+    private bool _isError;
+
+    /// <summary>Loads the trainers.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged)
+        {
+            _current = TrainerCtl.GetCurrentTrainerText();
+            Load();
+        }
+    }
+
+    /// <summary>Fills the table with the selected type.</summary>
+    private void Load()
+    {
+        _rows = TrainerCtl.GetTrainers(_type);
+    }
+
+    /// <summary>Assigns the trainer to the logged member.</summary>
+    private void Choose(int trainerId)
+    {
+        try
+        {
+            TrainerCtl.AssignTrainer(trainerId);
+            _current = TrainerCtl.GetCurrentTrainerText();
+            _message = "Trainer assigned.";
+            _isError = false;
+        }
+        catch (ValidationException ex)
+        {
+            _message = ex.Message;
+            _isError = true;
+        }
+    }
+}

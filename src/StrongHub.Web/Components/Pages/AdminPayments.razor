@@ -1,0 +1,81 @@
+@page "/admin/payments"
+@inherits AuthPage
+@inject PaymentController PaymentCtl
+
+<h2>Payments</h2>
+<Message Text="@_message" IsError="_isError" />
+<div class="row g-2 mb-3" style="max-width:700px">
+    <div class="col-auto pt-2">Due date:</div>
+    <div class="col"><input type="date" class="form-control" @bind="_dueDate" /></div>
+    <div class="col-auto"><button class="btn btn-primary" @onclick="Generate">Generate monthly charges</button></div>
+    <div class="col-auto"><button class="btn btn-secondary" @onclick="SendReminders">Send reminders</button></div>
+</div>
+
+<SimpleTable Items="_rows" Hide="@(new string[] { "Id" })">
+    <Actions Context="row">
+        @if (row.Status == "Pending")
+        {
+            <button class="btn btn-sm btn-success" @onclick="() => Pay(row.Id)">Register payment</button>
+        }
+        else
+        {
+            <a class="btn btn-sm btn-outline-primary" href="/invoice/@row.Id">Invoice</a>
+        }
+    </Actions>
+</SimpleTable>
+
+@code {
+    private DateTime _dueDate = DateTime.Today.AddDays(10);
+    private List<PaymentRow> _rows = new List<PaymentRow>();
+    private string _message = "";
+    private bool _isError;
+
+    /// <summary>Loads the payments. Only the administrator can use this page.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged && !Session.IsAdmin())
+        {
+            Nav.NavigateTo("/");
+            return;
+        }
+        if (IsLogged)
+        {
+            _rows = PaymentCtl.GetAllRows();
+        }
+    }
+
+    /// <summary>Creates the monthly charges for the month of the due date.</summary>
+    private void Generate()
+    {
+        Run(() => "Charges created: " + PaymentCtl.GenerateMonthlyCharges(_dueDate));
+    }
+
+    /// <summary>Sends the reminders of the payments that are near.</summary>
+    private void SendReminders()
+    {
+        Run(() => "Reminders sent: " + PaymentCtl.SendReminders());
+    }
+
+    /// <summary>Registers a payment and creates the invoice.</summary>
+    private void Pay(int paymentId)
+    {
+        Run(() => "Payment registered. Invoice " + PaymentCtl.RegisterPayment(paymentId).Number);
+    }
+
+    /// <summary>Runs an action, shows its message (or the error) and refreshes the table.</summary>
+    private void Run(Func<string> action)
+    {
+        try
+        {
+            _message = action();
+            _isError = false;
+        }
+        catch (Exception ex) when (ex is ValidationException || ex is DataAccessException)
+        {
+            _message = ex.Message;
+            _isError = true;
+        }
+        _rows = PaymentCtl.GetAllRows();
+    }
+}

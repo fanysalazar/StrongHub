@@ -1,134 +1,142 @@
-﻿using StrongHub.Controllers;
+using StrongHub.Controllers;
 using StrongHub.Models;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StrongHub.Tests;
 
+/// <summary>Tests for badges.</summary>
+[TestClass]
 public class BadgeControllerTests
 {
-    private static readonly DateOnly Today = new(2026, 11, 18);
-
-    private readonly InMemoryRepository<UserBadge> _badges = new();
-    private readonly InMemoryRepository<Measurement> _measurements = new();
-    private readonly InMemoryVisitRepository _visits = new();
-    private readonly SessionContext _session = new();
+    private readonly InMemoryRepository<Badge> _badges = new InMemoryRepository<Badge>();
+    private readonly InMemoryRepository<BasicUser> _users = new InMemoryRepository<BasicUser>();
+    private readonly InMemoryRepository<Visit> _visits = new InMemoryRepository<Visit>();
+    private readonly InMemoryRepository<Measurement> _measurements = new InMemoryRepository<Measurement>();
+    private readonly Session _session = new Session();
     private readonly BadgeController _controller;
 
+    /// <summary>Creates a controller and one member with goals (muscle 40 kg, body fat 15%).</summary>
     public BadgeControllerTests()
     {
-        _session.SignIn(new BasicUser
-        {
-            Id = 1, Name = "Ismael Ulate", Username = "ismael", GoalMuscleKg = 40, GoalBodyFatPercent = 18
-        });
-
-        var evaluator = new BadgeEvaluator(new IBadgeRule[]
-        {
-            new MuscleGoalRule(),
-            new BodyFatGoalRule(),
-            new VisitCountRule("regular-visitor", "Regular visitor", 6, 30),
-            new VisitCountRule("gym-devotee", "Gym devotee", 12, 30)
-        });
-
-        _controller = new BadgeController(
-            _badges, evaluator, new BadgeContextFactory(_measurements, _visits), _session, () => Today);
+        BasicUser member = new BasicUser();
+        member.Name = "Maria";
+        member.Username = "maria";
+        member.GoalMuscleKg = 40;
+        member.GoalBodyFatPercent = 15;
+        _users.Add(member);
+        _controller = new BadgeController(_badges, _users, _visits, _measurements, _session);
     }
 
-    private void AddVisits(int count)
+    /// <summary>Adds a measurement of the member for today.</summary>
+    private void AddMeasurement(double muscle, double fat)
     {
-        for (int day = 1; day <= count; day++)
+        Measurement m = new Measurement();
+        m.UserId = 1;
+        m.Date = DateTime.Today;
+        m.WeightKg = 70;
+        m.MuscleKg = muscle;
+        m.BodyFatPercent = fat;
+        _measurements.Add(m);
+    }
+
+    /// <summary>Reaching both goals gives 2 badges, and checking again gives none.</summary>
+    [TestMethod]
+    public void CheckAchievements_GoalsReached_GivesBadgesOnce()
+    {
+        // Arrange
+        _session.CurrentUser = _users.GetById(1);
+        AddMeasurement(41, 14);
+
+        // Act
+        int firstCheck = _controller.CheckAchievements();
+        int secondCheck = _controller.CheckAchievements();
+
+        // Assert
+        Assert.AreEqual(2, firstCheck);
+        Assert.AreEqual(0, secondCheck);
+    }
+
+    /// <summary>6 visits in the last 30 days give the "Regular visitor" badge.</summary>
+    [TestMethod]
+    public void CheckAchievements_SixVisits_GivesRegularVisitor()
+    {
+        // Arrange
+        _session.CurrentUser = _users.GetById(1);
+        for (int i = 0; i < 6; i++)
         {
-            _visits.Add(new Visit { UserId = 1, ClassName = "Yoga", Date = Today.AddDays(-day) });
+            Visit v = new Visit();
+            v.UserId = 1;
+            v.ClassName = "Yoga";
+            v.Date = DateTime.Today.AddDays(-i);
+            _visits.Add(v);
         }
+
+        // Act
+        int result = _controller.CheckAchievements();
+
+        // Assert
+        Assert.AreEqual(1, result);
+        Assert.AreEqual("Regular visitor", _badges.GetAll()[0].Name);
     }
 
-    [Fact]
-    public void EvaluateAchievements_MuscleGoalReached_SavesTheBadgeAndRaisesTheEvent()
+    /// <summary>A member without visits and without measurements gets 2 shame badges.</summary>
+    [TestMethod]
+    public void AssignShameBadges_NoActivity_GivesBadges()
     {
-        _measurements.Add(new Measurement { UserId = 1, Date = Today.AddDays(-3), MuscleKg = 41, BodyFatPercent = 25 });
-        BadgeEarnedEventArgs? raised = null;
-        _controller.BadgeEarned += (_, args) => raised = args;
+        // Arrange
+        Trainer trainer = new Trainer();
+        _session.CurrentUser = trainer;
 
-        IReadOnlyList<UserBadge> awarded = _controller.EvaluateAchievements();
+        // Act
+        int created = _controller.AssignShameBadges(DateTime.Today.AddDays(-30), DateTime.Today);
 
-        UserBadge badge = Assert.Single(awarded);
-        Assert.Equal("muscle-goal", badge.BadgeCode);
-        Assert.Equal(Today, badge.AwardedOn);
-        Assert.Single(_badges.GetAll());
-        Assert.NotNull(raised);
-        Assert.Equal("Ismael Ulate", raised!.MemberName);
+        // Assert
+        Assert.AreEqual(2, created); // "Fewest visits" and "No progress registered"
     }
 
-    [Fact]
-    public void EvaluateAchievements_CalledTwice_NeverAwardsTheSameBadgeTwice()
+    /// <summary>Running the same period twice does not repeat the badges.</summary>
+    [TestMethod]
+    public void AssignShameBadges_SamePeriodTwice_NoDuplicates()
     {
-        _measurements.Add(new Measurement { UserId = 1, Date = Today.AddDays(-3), MuscleKg = 41, BodyFatPercent = 25 });
-        int timesRaised = 0;
-        _controller.BadgeEarned += (_, _) => timesRaised++;
+        // Arrange
+        _session.CurrentUser = new Trainer();
 
-        _controller.EvaluateAchievements();
-        IReadOnlyList<UserBadge> second = _controller.EvaluateAchievements();
+        // Act
+        _controller.AssignShameBadges(DateTime.Today.AddDays(-30), DateTime.Today);
+        int secondRun = _controller.AssignShameBadges(DateTime.Today.AddDays(-30), DateTime.Today);
 
-        Assert.Empty(second);
-        Assert.Single(_badges.GetAll());
-        Assert.Equal(1, timesRaised);
+        // Assert
+        Assert.AreEqual(0, secondRun);
     }
 
-    [Fact]
-    public void EvaluateAchievements_MemberWithoutData_EarnsNothing()
+    /// <summary>Members cannot give shame badges.</summary>
+    [TestMethod]
+    public void AssignShameBadges_AsMember_Throws()
     {
-        Assert.Empty(_controller.EvaluateAchievements());
+        // Arrange
+        _session.CurrentUser = _users.GetById(1);
+
+        // Act & Assert
+        Assert.ThrowsExactly<ValidationException>(() => _controller.AssignShameBadges(DateTime.Today.AddDays(-30), DateTime.Today));
     }
 
-    [Fact]
-    public void EvaluateAchievements_SixVisitsInThirtyDays_AwardsOnlyRegularVisitor()
+    /// <summary>The member sees their own badges as rows, and the trainer sees the shame badges with the member name.</summary>
+    [TestMethod]
+    public void GetMyBadges_AndShameRows_ReturnRows()
     {
-        AddVisits(6);
+        // Arrange
+        _session.CurrentUser = new Trainer();
+        _controller.AssignShameBadges(DateTime.Today.AddDays(-30), DateTime.Today);
+        _session.CurrentUser = _users.GetById(1);
 
-        IReadOnlyList<UserBadge> awarded = _controller.EvaluateAchievements();
+        // Act
+        List<BadgeRow> mine = _controller.GetMyBadges();
+        List<ShameRow> shame = _controller.GetShameRows();
 
-        UserBadge badge = Assert.Single(awarded);
-        Assert.Equal("regular-visitor", badge.BadgeCode);
-    }
-
-    [Fact]
-    public void EvaluateAchievements_TwelveVisitsInThirtyDays_AwardsBothVisitBadges()
-    {
-        AddVisits(12);
-
-        IReadOnlyList<UserBadge> awarded = _controller.EvaluateAchievements();
-
-        Assert.Contains(awarded, badge => badge.BadgeCode == "regular-visitor");
-        Assert.Contains(awarded, badge => badge.BadgeCode == "gym-devotee");
-    }
-
-    [Fact]
-    public void EvaluateAchievements_AsTrainer_ThrowsValidationException()
-    {
-        _session.SignIn(new Trainer { Id = 3, Name = "Greivin Segura", Username = "greivin" });
-
-        Assert.Throws<ValidationException>(() => _controller.EvaluateAchievements());
-    }
-
-    [Fact]
-    public void GetMyBadges_ReturnsOnlyOwnBadgesNewestFirst()
-    {
-        _badges.Add(new UserBadge { UserId = 1, BadgeName = "Older", Kind = BadgeKind.Achievement, AwardedOn = Today.AddDays(-10) });
-        _badges.Add(new UserBadge { UserId = 1, BadgeName = "Newer", Kind = BadgeKind.Shame, AwardedOn = Today.AddDays(-1) });
-        _badges.Add(new UserBadge { UserId = 2, BadgeName = "Someone else", Kind = BadgeKind.Achievement, AwardedOn = Today });
-
-        IReadOnlyList<BadgeRow> rows = _controller.GetMyBadges();
-
-        Assert.Equal(2, rows.Count);
-        Assert.Equal("Newer", rows[0].Name);
-        Assert.Equal("Shame", rows[0].Type);
-    }
-
-    [Fact]
-    public void GetSummary_AfterEarningOneBadge_CountsItAgainstTheAvailableOnes()
-    {
-        _measurements.Add(new Measurement { UserId = 1, Date = Today.AddDays(-3), MuscleKg = 41, BodyFatPercent = 25 });
-        _controller.EvaluateAchievements();
-
-        Assert.Equal("Achievement badges: 1 of 4 earned. Shame badges received: 0.", _controller.GetSummary());
+        // Assert
+        Assert.AreEqual(2, mine.Count);
+        Assert.AreEqual("Shame", mine[0].Type);
+        Assert.AreEqual(2, shame.Count);
+        Assert.AreEqual("Maria", shame[0].Member);
     }
 }

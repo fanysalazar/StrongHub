@@ -1,0 +1,72 @@
+@page "/visits"
+@inherits AuthPage
+@inject VisitController VisitCtl
+
+<h2>Register visit</h2>
+<Message Text="@_message" IsError="_isError" />
+<div class="row g-2 mb-3" style="max-width:600px">
+    <div class="col">
+        <select class="form-select" @bind="_className">
+            @foreach (string name in _classNames)
+            {
+                <option value="@name">@name</option>
+            }
+        </select>
+    </div>
+    <div class="col">
+        <input type="date" class="form-control" max="@_maxDate" @bind="_date" />
+    </div>
+    <div class="col-auto"><button class="btn btn-primary" @onclick="Save">Register</button></div>
+</div>
+<p>Visits this week: @_week</p>
+<SimpleTable Items="_history" />
+
+@code {
+    private List<string> _classNames = new List<string>();
+    private string _className = "";
+    private DateTime _date = DateTime.Today;
+    private string _maxDate = DateTime.Today.ToString("yyyy-MM-dd");
+    private int _week;
+    private List<VisitRow> _history = new List<VisitRow>();
+    private string _message = "";
+    private bool _isError;
+
+    /// <summary>Loads the class names and the history.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _classNames = GymClassController.GetClassNames();
+        if (_classNames.Count > 0)
+        {
+            _className = _classNames[0];
+        }
+        if (IsLogged)
+        {
+            Refresh();
+        }
+    }
+
+    /// <summary>Updates the weekly counter and the table.</summary>
+    private void Refresh()
+    {
+        _week = VisitCtl.CountThisWeek();
+        _history = VisitCtl.GetHistory();
+    }
+
+    /// <summary>Saves the visit. At 5 visits in the week the rest message is shown.</summary>
+    private void Save()
+    {
+        try
+        {
+            int total = VisitCtl.RegisterVisit(_className, _date);
+            _message = total == 5 ? "You trained 5 times this week. Remember to rest!" : "Visit registered.";
+            _isError = false;
+            Refresh();
+        }
+        catch (ValidationException ex)
+        {
+            _message = ex.Message;
+            _isError = true;
+        }
+    }
+}

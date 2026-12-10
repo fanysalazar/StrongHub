@@ -1,250 +1,210 @@
-﻿using System.Globalization;
 using StrongHub.Data;
 using StrongHub.Models;
 
 namespace StrongHub.Controllers;
 
-/// <summary>A member that can be chosen in the routine form.</summary>
-public record MemberOption(int Id, string Label);
-
-/// <summary>One row of the routine list shown in the view.</summary>
-public record RoutineRow(int Id, string Member, string Name, string Start, string End, int Exercises);
-
-/// <summary>Creates, lists, edits and deletes routines. Only trainers can change them.</summary>
+/// <summary>
+/// Create, edit, list and delete routines. Only trainers can change routines.
+/// </summary>
 public class RoutineController
 {
-    private const int MaxExercises = 20;
-
-    private readonly IRoutineRepository _routines;
-    private readonly IRepository<BasicUser> _users;
-    private readonly SessionContext _session;
+    private readonly IRepository<Routine> _routines;
     private readonly IRepository<RoutineChange> _changes;
+    private readonly IRepository<BasicUser> _users;
+    private readonly NotificationController _notifications;
+    private readonly Session _session;
 
-    public RoutineController(
-        IRoutineRepository routines,
-        IRepository<BasicUser> users,
-        SessionContext session,
-        IRepository<RoutineChange> changes)
+    /// <summary>Creates the controller with the data it needs.</summary>
+    public RoutineController(IRepository<Routine> routines, IRepository<RoutineChange> changes,
+        IRepository<BasicUser> users, NotificationController notifications, Session session)
     {
         _routines = routines;
-        _users = users;
-        _session = session;
         _changes = changes;
+        _users = users;
+        _notifications = notifications;
+        _session = session;
     }
 
-    /// <summary>Raised after a routine is saved (the timeline will listen to it).</summary>
-    public event EventHandler<RoutineCreatedEventArgs>? RoutineCreated;
-
-    public bool CanCreate => _session.CurrentUser is Trainer;
-
-    /// <summary>Members for the combo box: the trainer's own members first, then by name.</summary>
-    public IReadOnlyList<MemberOption> GetMemberOptions()
+    /// <summary>Returns all the members.</summary>
+    public List<BasicUser> GetMembers()
     {
-        int? trainerId = CurrentTrainerId;
-
-        return _users.GetAll()
-            .OrderByDescending(member => IsOwnMember(member, trainerId))
-            .ThenBy(member => member.Name)
-            .Select(member => new MemberOption(member.Id, BuildLabel(member, IsOwnMember(member, trainerId))))
-            .ToList();
-    }
-
-    public int CountRoutinesOf(int memberId) => _routines.GetByUser(memberId).Count;
-
-    /// <summary>Routines for the list, newest first. Can filter by member and by the current trainer.</summary>
-    public IReadOnlyList<RoutineRow> GetRoutineRows(int? memberId = null, bool onlyMine = false)
-    {
-        Dictionary<int, string> memberNames = _users.GetAll().ToDictionary(member => member.Id, member => member.Name);
-        int? trainerId = CurrentTrainerId;
-
-        return _routines.GetAll()
-            .Where(routine => memberId is null || routine.UserId == memberId)
-            .Where(routine => !onlyMine || routine.TrainerId == trainerId)
-            .OrderByDescending(routine => routine.StartDate)
-            .ThenByDescending(routine => routine.Id)
-            .Select(routine => new RoutineRow(
-                routine.Id,
-                memberNames.GetValueOrDefault(routine.UserId, "Unknown member"),
-                routine.Name,
-                routine.StartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                routine.EndDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                routine.Exercises.Count))
-            .ToList();
-    }
-
-    /// <summary>A copy of the routine for the edit form, so cancelling changes nothing.</summary>
-    public Routine GetRoutineForEdit(int routineId)
-    {
-        Routine routine = _routines.GetById(routineId) ?? throw new RoutineNotFoundException(routineId);
-
-        return new Routine
-        {
-            Id = routine.Id,
-            UserId = routine.UserId,
-            TrainerId = routine.TrainerId,
-            Name = routine.Name,
-            StartDate = routine.StartDate,
-            EndDate = routine.EndDate,
-            Exercises = CloneExercises(routine.Exercises)
-        };
-    }
-
-    /// <summary>Builds one exercise from raw form text. Throws ValidationException if invalid.</summary>
-    public Exercise ParseExercise(string name, string setsText, string repsText, string weightText)
-    {
-        name = name.Trim();
-        if (name.Length == 0)
-        {
-            throw new ValidationException("Exercise name is required.");
-        }
-
-        return new Exercise
-        {
-            Name = name,
-            Sets = ParseWholeNumber(setsText, "Sets", 1, 20),
-            Reps = ParseWholeNumber(repsText, "Reps", 1, 100),
-            WeightKg = ParseWeight(weightText)
-        };
-    }
-
-    /// <summary>Validates and saves a routine, then raises RoutineCreated.</summary>
-    public Routine Create(int memberId, string name, DateOnly startDate, DateOnly endDate,
-        IReadOnlyList<Exercise> exercises)
-    {
-        Trainer trainer = RequireTrainer();
-
-        BasicUser member = _users.GetById(memberId)
-                           ?? throw new ValidationException("The selected member does not exist.");
-
-        name = name.Trim();
-        ValidateRoutine(name, startDate, endDate, exercises);
-
-        var routine = new Routine
-        {
-            UserId = member.Id,
-            TrainerId = trainer.Id,
-            Name = name,
-            StartDate = startDate,
-            EndDate = endDate,
-            Exercises = CloneExercises(exercises)
-        };
-
-        _routines.Add(routine);
-        RoutineCreated?.Invoke(this, new RoutineCreatedEventArgs(routine, member.Name, trainer.Name));
-        return routine;
+        return _users.GetAll();
     }
 
     /// <summary>
-    /// Validates and saves the changes of an existing routine. The member does not change.
-    /// Every exercise whose weight changed is recorded automatically as a RoutineChange.
+    /// Returns the routines as table rows.
     /// </summary>
-    public Routine Update(int routineId, string name, DateOnly startDate, DateOnly endDate,
-        IReadOnlyList<Exercise> exercises)
+    /// <param name="memberId">Only this member. Use 0 for all members.</param>
+    /// <param name="onlyMine">true = only routines created by the logged trainer.</param>
+    public List<RoutineRow> GetRoutineRows(int memberId, bool onlyMine)
     {
-        RequireTrainer();
-
-        Routine routine = _routines.GetById(routineId) ?? throw new RoutineNotFoundException(routineId);
-
-        name = name.Trim();
-        ValidateRoutine(name, startDate, endDate, exercises);
-
-        List<RoutineChange> detected = RoutineChangeDetector.Detect(
-            routine.Exercises, exercises, routine.Id, routine.UserId, DateOnly.FromDateTime(DateTime.Today));
-
-        routine.Name = name;
-        routine.StartDate = startDate;
-        routine.EndDate = endDate;
-        routine.Exercises = CloneExercises(exercises);
-
-        _routines.Update(routine);
-
-        foreach (RoutineChange change in detected)
+        List<RoutineRow> rows = new List<RoutineRow>();
+        foreach (Routine r in _routines.GetAll())
         {
-            _changes.Add(change);
+            if (memberId != 0 && r.UserId != memberId)
+            {
+                continue;
+            }
+            if (onlyMine && (_session.GetTrainer() == null || r.TrainerId != _session.GetTrainer().Id))
+            {
+                continue;
+            }
+            BasicUser member = _users.GetById(r.UserId);
+            RoutineRow row = new RoutineRow();
+            row.Id = r.Id;
+            row.Member = member == null ? "(unknown)" : member.Name;
+            row.Name = r.Name;
+            row.Start = r.StartDate.ToString("yyyy-MM-dd");
+            row.End = r.EndDate.ToString("yyyy-MM-dd");
+            row.Exercises = r.Exercises.Count;
+            rows.Add(row);
         }
+        return rows;
+    }
 
+    /// <summary>Returns one routine. Throws ValidationException if it does not exist.</summary>
+    public Routine GetRoutine(int id)
+    {
+        Routine routine = _routines.GetById(id);
+        if (routine == null)
+        {
+            throw new ValidationException("The routine does not exist.");
+        }
         return routine;
     }
 
-    /// <summary>Deletes a routine. The view must ask for confirmation before calling this.</summary>
-    public void Delete(int routineId)
-    {
-        RequireTrainer();
+    /// <summary>Two weights closer than this (in kg) are considered the same.</summary>
+    private const double WeightTolerance = 0.001;
 
-        if (_routines.GetById(routineId) is null)
+    /// <summary>
+    /// Builds an exercise from the text boxes after validating them.
+    /// Sets 1-20, repetitions 1-100, weight 0-500 kg.
+    /// </summary>
+    public static Exercise CreateExercise(string name, string setsText, string repsText, string weightText)
+    {
+        if (string.IsNullOrWhiteSpace(name))
         {
-            throw new RoutineNotFoundException(routineId);
+            throw new ValidationException("The exercise name is required.");
+        }
+        int sets;
+        if (!int.TryParse(setsText, out sets) || sets < 1 || sets > 20)
+        {
+            throw new ValidationException("Sets must be a number between 1 and 20.");
+        }
+        int reps;
+        if (!int.TryParse(repsText, out reps) || reps < 1 || reps > 100)
+        {
+            throw new ValidationException("Repetitions must be a number between 1 and 100.");
+        }
+        double weight;
+        string fixedWeight = (weightText ?? "").Trim().Replace(',', '.');
+        if (!double.TryParse(fixedWeight, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out weight) || weight < 0 || weight > 500)
+        {
+            throw new ValidationException("Weight must be a number between 0 and 500 kg.");
         }
 
+        Exercise exercise = new Exercise();
+        exercise.Name = name.Trim();
+        exercise.Sets = sets;
+        exercise.Reps = reps;
+        exercise.WeightKg = weight;
+        return exercise;
+    }
+
+    /// <summary>
+    /// Creates a routine for a member and sends the member a notification.
+    /// Only trainers can do this.
+    /// </summary>
+    public void AddRoutine(int memberId, string name, DateTime start, DateTime end, List<Exercise> exercises)
+    {
+        Trainer trainer = _session.GetTrainer();
+        if (trainer == null)
+        {
+            throw new ValidationException("Only trainers can create routines.");
+        }
+        BasicUser member = _users.GetById(memberId);
+        if (member == null)
+        {
+            throw new ValidationException("Select a member.");
+        }
+        CheckRoutineData(name, start, end, exercises);
+
+        Routine routine = new Routine();
+        routine.UserId = memberId;
+        routine.TrainerId = trainer.Id;
+        routine.Name = name.Trim();
+        routine.StartDate = start.Date;
+        routine.EndDate = end.Date;
+        routine.Exercises = new List<Exercise>(exercises);
+        _routines.Add(routine);
+
+        _notifications.Add(member.Username, "New routine", "Your trainer created the routine \"" + routine.Name + "\".");
+    }
+
+    /// <summary>
+    /// Edits a routine. If the weight of an exercise changed, the change is saved
+    /// in the history. The old exercises are compared BEFORE they are replaced.
+    /// </summary>
+    public void UpdateRoutine(int routineId, string name, DateTime start, DateTime end, List<Exercise> exercises)
+    {
+        if (_session.GetTrainer() == null)
+        {
+            throw new ValidationException("Only trainers can edit routines.");
+        }
+        Routine routine = GetRoutine(routineId);
+        CheckRoutineData(name, start, end, exercises);
+
+        // Look for weight changes comparing old and new exercises with the same name
+        foreach (Exercise newExercise in exercises)
+        {
+            foreach (Exercise oldExercise in routine.Exercises)
+            {
+                if (oldExercise.Name == newExercise.Name && Math.Abs(oldExercise.WeightKg - newExercise.WeightKg) > WeightTolerance)
+                {
+                    RoutineChange change = new RoutineChange();
+                    change.RoutineId = routine.Id;
+                    change.UserId = routine.UserId;
+                    change.ExerciseName = newExercise.Name;
+                    change.Date = DateTime.Today;
+                    change.OldWeightKg = oldExercise.WeightKg;
+                    change.NewWeightKg = newExercise.WeightKg;
+                    _changes.Add(change);
+                }
+            }
+        }
+
+        routine.Name = name.Trim();
+        routine.StartDate = start.Date;
+        routine.EndDate = end.Date;
+        routine.Exercises = new List<Exercise>(exercises);
+        _routines.Update(routine);
+    }
+
+    /// <summary>Deletes a routine. Only trainers can do this.</summary>
+    public void DeleteRoutine(int routineId)
+    {
+        if (_session.GetTrainer() == null)
+        {
+            throw new ValidationException("Only trainers can delete routines.");
+        }
         _routines.Delete(routineId);
     }
 
-    private int? CurrentTrainerId => _session.CurrentUser is Trainer trainer ? trainer.Id : null;
-
-    private Trainer RequireTrainer() =>
-        _session.CurrentUser as Trainer ?? throw new ValidationException("Only trainers can manage routines.");
-
-    private static List<Exercise> CloneExercises(IEnumerable<Exercise> exercises) =>
-        exercises
-            .Select(exercise => new Exercise
-            {
-                Name = exercise.Name,
-                Sets = exercise.Sets,
-                Reps = exercise.Reps,
-                WeightKg = exercise.WeightKg
-            })
-            .ToList();
-
-    private static void ValidateRoutine(string name, DateOnly startDate, DateOnly endDate,
-        IReadOnlyList<Exercise> exercises)
+    /// <summary>Checks the data of a routine: name, dates and number of exercises.</summary>
+    private static void CheckRoutineData(string name, DateTime start, DateTime end, List<Exercise> exercises)
     {
-        if (name.Length < 3)
+        if (string.IsNullOrWhiteSpace(name) || name.Trim().Length < 3)
         {
-            throw new ValidationException("Routine name must have at least 3 characters.");
+            throw new ValidationException("The routine name needs at least 3 characters.");
         }
-
-        if (startDate > endDate)
+        if (start.Date > end.Date)
         {
             throw new ValidationException("The start date cannot be after the end date.");
         }
-
-        if (exercises.Count == 0)
+        if (exercises == null || exercises.Count < 1 || exercises.Count > 20)
         {
-            throw new ValidationException("Add at least one exercise.");
+            throw new ValidationException("A routine needs between 1 and 20 exercises.");
         }
-
-        if (exercises.Count > MaxExercises)
-        {
-            throw new ValidationException($"A routine can have at most {MaxExercises} exercises.");
-        }
-    }
-
-    private static bool IsOwnMember(BasicUser member, int? trainerId) =>
-        trainerId.HasValue && member.TrainerId == trainerId;
-
-    private static string BuildLabel(BasicUser member, bool isOwn) =>
-        isOwn ? $"{member.Name} ({member.Username}) - your member" : $"{member.Name} ({member.Username})";
-
-    private static int ParseWholeNumber(string text, string field, int min, int max)
-    {
-        if (!int.TryParse(text.Trim(), out int value) || value < min || value > max)
-        {
-            throw new ValidationException($"{field} must be a whole number between {min} and {max}.");
-        }
-
-        return value;
-    }
-
-    private static double ParseWeight(string text)
-    {
-        bool valid = double.TryParse(text.Trim().Replace(',', '.'), NumberStyles.Float,
-            CultureInfo.InvariantCulture, out double weight);
-
-        if (!valid || weight < 0 || weight > 500)
-        {
-            throw new ValidationException("Weight must be a number between 0 and 500 (use 0 for bodyweight).");
-        }
-
-        return weight;
     }
 }
