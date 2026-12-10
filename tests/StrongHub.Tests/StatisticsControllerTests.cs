@@ -1,92 +1,107 @@
-﻿using StrongHub.Controllers;
+using StrongHub.Controllers;
 using StrongHub.Models;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StrongHub.Tests;
 
+/// <summary>Tests for statistics.</summary>
+[TestClass]
 public class StatisticsControllerTests
 {
-    private static readonly DateOnly Today = new(2026, 11, 18);
-    private static readonly DateOnly Start = new(2026, 11, 1);
-
-    private readonly InMemoryRepository<Measurement> _measurements = new();
-    private readonly InMemoryRepository<BasicUser> _users = new();
-    private readonly InMemoryVisitRepository _visits = new();
-    private readonly SessionContext _session = new();
+    private readonly InMemoryRepository<BasicUser> _users = new InMemoryRepository<BasicUser>();
+    private readonly InMemoryRepository<Measurement> _measurements = new InMemoryRepository<Measurement>();
+    private readonly InMemoryRepository<Visit> _visits = new InMemoryRepository<Visit>();
+    private readonly Session _session = new Session();
     private readonly StatisticsController _controller;
 
+    /// <summary>Creates a controller with two members. Maria is logged in.</summary>
     public StatisticsControllerTests()
     {
-        for (int id = 1; id <= 3; id++)
-        {
-            _users.Add(new BasicUser { Name = $"Tester {id}", Username = $"tester{id}", GoalMuscleKg = 40, GoalBodyFatPercent = 18 });
+        BasicUser maria = new BasicUser();
+        maria.Name = "Maria";
+        maria.Username = "maria";
+        _users.Add(maria);
 
-            for (int visit = 1; visit <= id; visit++)
-            {
-                _visits.Add(new Visit { UserId = id, ClassName = "Yoga", Date = new DateOnly(2026, 11, 5) });
-            }
-        }
+        BasicUser juan = new BasicUser();
+        juan.Name = "Juan";
+        juan.Username = "juan";
+        _users.Add(juan);
 
-        _session.SignIn(_users.GetAll()[0]);
-        _controller = new StatisticsController(
-            new StatisticsService(_measurements, _users, _visits), _session, () => Today);
+        _session.CurrentUser = maria;
+        _controller = new StatisticsController(_users, _measurements, _visits, _session);
     }
 
-    [Fact]
-    public void GetEvolution_Member_ReturnsTheThreeMetrics()
+    /// <summary>Adds a measurement (whole numbers only, to avoid decimal problems).</summary>
+    private void AddMeasurement(int daysAgo, double weight)
     {
-        _measurements.Add(new Measurement { UserId = 1, Date = new DateOnly(2026, 11, 3), WeightKg = 80, BodyFatPercent = 25, MuscleKg = 30 });
-        _measurements.Add(new Measurement { UserId = 1, Date = new DateOnly(2026, 11, 15), WeightKg = 79, BodyFatPercent = 24, MuscleKg = 32 });
-
-        EvolutionResult result = _controller.GetEvolution(Start, Today);
-
-        Assert.Equal(3, result.Rows.Count);
+        Measurement m = new Measurement();
+        m.UserId = 1;
+        m.Date = DateTime.Today.AddDays(-daysAgo);
+        m.WeightKg = weight;
+        m.BodyFatPercent = 20;
+        m.MuscleKg = 30;
+        _measurements.Add(m);
     }
 
-    [Fact]
-    public void GetEvolution_SignedInAsTrainer_ThrowsValidationException()
+    /// <summary>Adds a visit of a member.</summary>
+    private void AddVisit(int userId, int daysAgo)
     {
-        _session.SignIn(new Trainer { Id = 9, Name = "Eliecer Fonseca", Username = "eliecer" });
-
-        Assert.False(_controller.CanView);
-        Assert.Throws<ValidationException>(() => _controller.GetEvolution(Start, Today));
+        Visit v = new Visit();
+        v.UserId = userId;
+        v.ClassName = "Yoga";
+        v.Date = DateTime.Today.AddDays(-daysAgo);
+        _visits.Add(v);
     }
 
-    [Fact]
-    public void GetEvolution_StartAfterEnd_ThrowsValidationException()
+    /// <summary>With two measurements the weight change is last - first.</summary>
+    [TestMethod]
+    public void GetEvolution_TwoMeasurements_ReturnsChange()
     {
-        Assert.Throws<ValidationException>(() => _controller.GetEvolution(Today, Start));
+        // Arrange
+        AddMeasurement(20, 80);
+        AddMeasurement(2, 76);
+
+        // Act
+        List<StatRow> rows = _controller.GetEvolution(DateTime.Today.AddDays(-30), DateTime.Today);
+
+        // Assert
+        Assert.AreEqual(3, rows.Count);
+        Assert.AreEqual(-4, rows[0].Change);
     }
 
-    [Fact]
-    public void GetEvolution_EndInTheFuture_ThrowsValidationException()
+    /// <summary>With only one measurement an error is thrown.</summary>
+    [TestMethod]
+    public void GetEvolution_OneMeasurement_Throws()
     {
-        Assert.Throws<ValidationException>(() => _controller.GetEvolution(Today, Today.AddDays(1)));
+        // Arrange
+        AddMeasurement(5, 80);
+
+        // Act & Assert
+        Assert.ThrowsExactly<ValidationException>(() => _controller.GetEvolution(DateTime.Today.AddDays(-30), DateTime.Today));
     }
 
-    [Fact]
-    public void GetRankings_Member_ReturnsBothListsAndTheMemberPosition()
+    /// <summary>The start date cannot be after the end date.</summary>
+    [TestMethod]
+    public void GetEvolution_StartAfterEnd_Throws()
     {
-        RankingResult result = _controller.GetRankings(Start, Today);
-
-        Assert.Equal("Tester 3", result.MostVisits[0].Member);
-        Assert.Equal("Tester 1", result.FewestVisits[0].Member);
-        Assert.Equal(
-            "You attended 1 class(es) in this period. Your position: 3 of 3 members.",
-            result.MySummary);
+        // Act & Assert
+        Assert.ThrowsExactly<ValidationException>(() => _controller.GetEvolution(DateTime.Today, DateTime.Today.AddDays(-5)));
     }
 
-    [Fact]
-    public void GetRankings_SignedInAsTrainer_ThrowsValidationException()
+    /// <summary>The ranking puts the member with more visits first.</summary>
+    [TestMethod]
+    public void GetRanking_MostVisits_FirstIsJuan()
     {
-        _session.SignIn(new Trainer { Id = 9, Name = "Eliecer Fonseca", Username = "eliecer" });
+        // Arrange
+        AddVisit(2, 1);
+        AddVisit(2, 2);
+        AddVisit(1, 3);
 
-        Assert.Throws<ValidationException>(() => _controller.GetRankings(Start, Today));
-    }
+        // Act
+        List<RankingRow> rows = _controller.GetRanking(DateTime.Today.AddDays(-30), DateTime.Today, true);
 
-    [Fact]
-    public void GetRankings_StartAfterEnd_ThrowsValidationException()
-    {
-        Assert.Throws<ValidationException>(() => _controller.GetRankings(Today, Start));
+        // Assert
+        Assert.AreEqual("Juan", rows[0].Member);
+        Assert.AreEqual(2, rows[0].Visits);
     }
 }

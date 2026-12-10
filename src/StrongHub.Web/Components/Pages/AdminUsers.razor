@@ -1,0 +1,95 @@
+@page "/admin/users"
+@inherits AuthPage
+@inject UserAdminController AdminCtl
+
+<h2>User maintenance</h2>
+<Message Text="@_message" IsError="_isError" />
+
+@if (_resetUsername != "")
+{
+    <div class="row g-2 mb-3" style="max-width:600px">
+        <div class="col-auto pt-2">New password for <strong>@_resetUsername</strong>:</div>
+        <div class="col"><input class="form-control" type="password" @bind="_newPassword" @bind:event="oninput" /></div>
+        <div class="col-auto">
+            <button class="btn btn-primary" @onclick="ResetPassword">Save</button>
+            <button class="btn btn-link" @onclick="CancelReset">Cancel</button>
+        </div>
+    </div>
+}
+
+<SimpleTable Items="_rows">
+    <Actions Context="row">
+        <button class="btn btn-sm btn-outline-primary" @onclick="() => StartReset(row.Username)">Reset password</button>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="() => Toggle(row)">@(row.Active ? "Deactivate" : "Activate")</button>
+    </Actions>
+</SimpleTable>
+
+@code {
+    private List<UserRow> _rows = new List<UserRow>();
+    private string _resetUsername = "";
+    private string _newPassword = "";
+    private string _message = "";
+    private bool _isError;
+
+    /// <summary>Loads the users. Only the administrator can use this page.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged && !Session.IsAdmin())
+        {
+            Nav.NavigateTo("/");
+            return;
+        }
+        if (IsLogged)
+        {
+            _rows = AdminCtl.GetUsers();
+        }
+    }
+
+    /// <summary>Shows the box to type the new password.</summary>
+    private void StartReset(string username)
+    {
+        _resetUsername = username;
+        _newPassword = "";
+    }
+
+    /// <summary>Hides the box.</summary>
+    private void CancelReset()
+    {
+        _resetUsername = "";
+    }
+
+    /// <summary>Saves the new password.</summary>
+    private void ResetPassword()
+    {
+        try
+        {
+            AdminCtl.ResetPassword(_resetUsername, _newPassword);
+            _message = "Password changed for " + _resetUsername + ".";
+            _isError = false;
+            _resetUsername = "";
+        }
+        catch (Exception ex) when (ex is ValidationException || ex is DataAccessException)
+        {
+            _message = ex.Message;
+            _isError = true;
+        }
+    }
+
+    /// <summary>Activates or deactivates a user.</summary>
+    private void Toggle(UserRow row)
+    {
+        try
+        {
+            AdminCtl.SetActive(row.Username, !row.Active);
+            _rows = AdminCtl.GetUsers();
+            _message = "User updated.";
+            _isError = false;
+        }
+        catch (Exception ex) when (ex is ValidationException || ex is DataAccessException)
+        {
+            _message = ex.Message;
+            _isError = true;
+        }
+    }
+}

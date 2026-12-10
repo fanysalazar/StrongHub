@@ -1,0 +1,31 @@
+@page "/badges"
+@inherits AuthPage
+@inject BadgeController BadgeCtl
+
+<h2>My badges</h2>
+<Message Text="@_message" IsError="false" />
+<button class="btn btn-primary mb-3" @onclick="Check">Check new achievements</button>
+<SimpleTable Items="_badges" />
+
+@code {
+    private List<BadgeRow> _badges = new List<BadgeRow>();
+    private string _message = "";
+
+    /// <summary>Loads the badges.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged)
+        {
+            _badges = BadgeCtl.GetMyBadges();
+        }
+    }
+
+    /// <summary>Looks for new achievements.</summary>
+    private void Check()
+    {
+        int created = BadgeCtl.CheckAchievements();
+        _message = "New badges: " + created;
+        _badges = BadgeCtl.GetMyBadges();
+    }
+}
