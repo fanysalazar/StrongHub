@@ -1,0 +1,34 @@
+@page "/"
+@inherits AuthPage
+@inject NotificationController Notifications
+
+@if (IsLogged)
+{
+    <h2>Welcome, @Session.CurrentUser.Name</h2>
+    @if (Session.IsAdmin())
+    {
+        <p>You are the administrator. Use the menu to manage the payments and the users.</p>
+    }
+    else if (Session.IsTrainer())
+    {
+        <p>You are a trainer. You have @_count notification(s). Use the menu to manage routines.</p>
+    }
+    else
+    {
+        <p>You are a member. You have @_count notification(s). Use the menu to see your routine and register visits.</p>
+    }
+}
+
+@code {
+    private int _count;
+
+    /// <summary>Counts the notifications of the user.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged)
+        {
+            _count = Notifications.GetMyNotifications().Count;
+        }
+    }
+}

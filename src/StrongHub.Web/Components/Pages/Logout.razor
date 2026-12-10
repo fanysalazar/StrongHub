@@ -1,0 +1,12 @@
+@page "/logout"
+@inject Session Session
+@inject NavigationManager Nav
+
+@code {
+    /// <summary>Closes the session and goes to the login page.</summary>
+    protected override void OnInitialized()
+    {
+        Session.Logout();
+        Nav.NavigateTo("/login");
+    }
+}

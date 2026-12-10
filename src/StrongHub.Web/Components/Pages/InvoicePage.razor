@@ -1,0 +1,44 @@
+@page "/invoice/{PaymentId:int}"
+@inherits AuthPage
+@inject PaymentController PaymentCtl
+
+<h2>Invoice</h2>
+<Message Text="@_error" IsError="true" />
+@if (_invoice != null)
+{
+    <div class="card" style="max-width:480px">
+        <div class="card-body">
+            <h5 class="card-title">StrongHub gym - @_invoice.Number</h5>
+            <p class="mb-1">Date: @_invoice.IssueDate.ToString("yyyy-MM-dd")</p>
+            <p class="mb-1">Member: @_invoice.MemberName</p>
+            <p class="mb-1">Description: @_invoice.Description</p>
+            <p class="mb-0"><strong>Total: @_invoice.Amount</strong></p>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Id of the payment, taken from the address.</summary>
+    [Parameter]
+    public int PaymentId { get; set; }
+
+    private Invoice _invoice;
+    private string _error = "";
+
+    /// <summary>Loads the invoice or the error.</summary>
+    protected override void OnParametersSet()
+    {
+        if (!IsLogged)
+        {
+            return;
+        }
+        try
+        {
+            _invoice = PaymentCtl.GetInvoice(PaymentId);
+        }
+        catch (ValidationException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

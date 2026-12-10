@@ -1,89 +1,130 @@
-﻿using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json;
 using StrongHub.Models;
 
 namespace StrongHub.Data;
 
-/// <summary>Generic repository that stores its items in a JSON file.</summary>
-public class JsonRepository<T> : IRepository<T> where T : class, IEntity
+/// <summary>
+/// Saves the records of one type in one JSON file.
+/// The file is read once when the object is created and written after every change.
+/// </summary>
+/// <typeparam name="T">Kind of record.</typeparam>
+public class JsonRepository<T> : IRepository<T> where T : IEntity
 {
-    private static readonly JsonSerializerOptions Options = CreateOptions();
-
-    private readonly string _filePath;
+    private readonly string _path;
     private readonly List<T> _items;
+    private readonly JsonSerializerOptions _options;
 
-    public JsonRepository(string filePath)
+    /// <summary>
+    /// Creates the repository and loads the file. If the file does not exist the list starts empty.
+    /// </summary>
+    /// <param name="path">Full path of the JSON file.</param>
+    public JsonRepository(string path)
     {
-        _filePath = filePath;
+        _path = path;
+        _options = new JsonSerializerOptions();
+        _options.PropertyNameCaseInsensitive = true;
+        _options.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+        _options.WriteIndented = true;
         _items = Load();
     }
 
-    public IReadOnlyList<T> GetAll() => _items.AsReadOnly();
+    /// <summary>Returns a copy of the list so outside code cannot break it.</summary>
+    public List<T> GetAll()
+    {
+        return new List<T>(_items);
+    }
 
-    public T? GetById(int id) => _items.FirstOrDefault(item => item.Id == id);
+    /// <summary>Looks for the record with that id.</summary>
+    public T GetById(int id)
+    {
+        foreach (T item in _items)
+        {
+            if (item.Id == id)
+            {
+                return item;
+            }
+        }
+        return default(T);
+    }
 
+    /// <summary>Gives the record the next free Id, adds it and saves the file.</summary>
     public void Add(T item)
     {
-        item.Id = _items.Count == 0 ? 1 : _items.Max(existing => existing.Id) + 1;
+        int biggestId = _items.Select(other => other.Id).DefaultIfEmpty(0).Max();
+        item.Id = biggestId + 1;
         _items.Add(item);
         Save();
     }
 
+    /// <summary>Replaces the record with the same Id. Throws if it does not exist.</summary>
     public void Update(T item)
     {
-        int index = _items.FindIndex(existing => existing.Id == item.Id);
-        if (index < 0)
+        for (int i = 0; i < _items.Count; i++)
         {
-            throw new DataAccessException($"Item {item.Id} was not found.");
+            if (_items[i].Id == item.Id)
+            {
+                _items[i] = item;
+                Save();
+                return;
+            }
         }
-
-        _items[index] = item;
-        Save();
+        throw new DataAccessException("Record " + item.Id + " was not found.");
     }
 
+    /// <summary>Removes the record with that id. Throws if it does not exist.</summary>
     public void Delete(int id)
     {
-        if (_items.RemoveAll(item => item.Id == id) == 0)
+        for (int i = 0; i < _items.Count; i++)
         {
-            throw new DataAccessException($"Item {id} was not found.");
+            if (_items[i].Id == id)
+            {
+                _items.RemoveAt(i);
+                Save();
+                return;
+            }
         }
-
-        Save();
+        throw new DataAccessException("Record " + id + " was not found.");
     }
 
-    private static JsonSerializerOptions CreateOptions()
-    {
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
-        options.Converters.Add(new JsonStringEnumConverter());
-        return options;
-    }
-
+    /// <summary>Reads the file. Returns an empty list if the file is missing.</summary>
     private List<T> Load()
     {
+        if (!File.Exists(_path))
+        {
+            return new List<T>();
+        }
         try
         {
-            string json = File.ReadAllText(_filePath);
-            return JsonSerializer.Deserialize<List<T>>(json, Options) ?? new List<T>();
+            string json = File.ReadAllText(_path);
+            List<T> list = JsonSerializer.Deserialize<List<T>>(json, _options);
+            if (list == null)
+            {
+                return new List<T>();
+            }
+            return list;
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        catch (Exception ex) when (ex is IOException || ex is JsonException || ex is UnauthorizedAccessException)
         {
-            throw new DataAccessException($"Data file not found: {_filePath}", ex);
-        }
-        catch (JsonException ex)
-        {
-            throw new DataAccessException($"Invalid JSON in file: {_filePath}", ex);
+            throw new DataAccessException("The file " + _path + " could not be read.", ex);
         }
     }
 
+    /// <summary>Writes the whole list to the file.</summary>
     private void Save()
     {
         try
         {
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(_items, Options));
+            string folder = Path.GetDirectoryName(_path);
+            if (!string.IsNullOrEmpty(folder))
+            {
+                Directory.CreateDirectory(folder);
+            }
+            string json = JsonSerializer.Serialize(_items, _options);
+            File.WriteAllText(_path, json);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
         {
-            throw new DataAccessException($"Could not write file: {_filePath}", ex);
+            throw new DataAccessException("The file " + _path + " could not be saved.", ex);
         }
     }
 }
