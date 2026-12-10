@@ -1,0 +1,60 @@
+@page "/statistics"
+@inherits AuthPage
+@inject StatisticsController StatsCtl
+
+<h2>Statistics</h2>
+<div class="row g-2 mb-3" style="max-width:700px">
+    <div class="col"><input type="date" class="form-control" @bind="_start" /></div>
+    <div class="col"><input type="date" class="form-control" @bind="_end" /></div>
+    <div class="col">
+        <select class="form-select" @bind="_mostVisits">
+            <option value="true">Most visits</option>
+            <option value="false">Fewest visits</option>
+        </select>
+    </div>
+    <div class="col-auto"><button class="btn btn-primary" @onclick="Calculate">Calculate</button></div>
+</div>
+<Message Text="@_message" IsError="true" />
+<p>@_summary</p>
+<h5>My evolution</h5>
+<SimpleTable Items="_evolution" />
+<h5>Ranking (top 10)</h5>
+<SimpleTable Items="_ranking" />
+
+@code {
+    private DateTime _start = DateTime.Today.AddDays(-30);
+    private DateTime _end = DateTime.Today;
+    private bool _mostVisits = true;
+    private string _message = "";
+    private string _summary = "";
+    private List<StatRow> _evolution = new List<StatRow>();
+    private List<RankingRow> _ranking = new List<RankingRow>();
+
+    /// <summary>Calculates with the default dates when the page opens.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged)
+        {
+            Calculate();
+        }
+    }
+
+    /// <summary>Fills the summary, the ranking and the evolution. Errors are shown in red.</summary>
+    private void Calculate()
+    {
+        _message = "";
+        _evolution = new List<StatRow>();
+        _ranking = new List<RankingRow>();
+        try
+        {
+            _summary = StatsCtl.GetMySummary(_start, _end);
+            _ranking = StatsCtl.GetRanking(_start, _end, _mostVisits);
+            _evolution = StatsCtl.GetEvolution(_start, _end);
+        }
+        catch (ValidationException ex)
+        {
+            _message = ex.Message;
+        }
+    }
+}

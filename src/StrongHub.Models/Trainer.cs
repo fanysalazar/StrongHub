@@ -1,13 +1,10 @@
-﻿namespace StrongHub.Models;
+namespace StrongHub.Models;
 
-public enum TrainerType
-{
-    Personal,
-    Gym
-}
-
-/// <summary>A personal or gym trainer.</summary>
+/// <summary>
+/// A trainer. Can be a "Personal" trainer or a "Gym" trainer.
+/// </summary>
 public class Trainer : User
 {
-    public TrainerType Type { get; set; }
+    /// <summary>Kind of trainer: "Personal" or "Gym".</summary>
+    public string Type { get; set; }
 }

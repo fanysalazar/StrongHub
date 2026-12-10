@@ -1,22 +1,19 @@
-﻿using System.Text.Json.Serialization;
-
 namespace StrongHub.Models;
 
-/// <summary>Base class of every class offered by the gym.</summary>
-[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
-[JsonDerivedType(typeof(YogaClass), "yoga")]
-[JsonDerivedType(typeof(OpenGymClass), "openGym")]
-[JsonDerivedType(typeof(CrossfitClass), "crossfit")]
-[JsonDerivedType(typeof(ZumbaClass), "zumba")]
-[JsonDerivedType(typeof(SpinningClass), "spinning")]
-public abstract class GymClass : IEntity
+/// <summary>
+/// A class offered by the gym (Yoga, Zumba, ...).
+/// </summary>
+public class GymClass
 {
+    /// <summary>Unique number of the class.</summary>
     public int Id { get; set; }
-    public string Name { get; set; } = string.Empty;
-    public string Description { get; set; } = string.Empty;
-    public int DurationMinutes { get; set; }
 
-    /// <summary>Main goal of the class; each subclass defines its own.</summary>
-    [JsonIgnore]
-    public abstract string TrainingFocus { get; }
+    /// <summary>Name of the class.</summary>
+    public string Name { get; set; }
+
+    /// <summary>Short description of the class.</summary>
+    public string Description { get; set; }
+
+    /// <summary>How long the class lasts, in minutes.</summary>
+    public int DurationMinutes { get; set; }
 }

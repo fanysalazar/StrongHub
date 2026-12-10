@@ -1,0 +1,27 @@
+@page "/my-payments"
+@inherits AuthPage
+@inject PaymentController PaymentCtl
+
+<h2>My payments</h2>
+<SimpleTable Items="_rows" Hide="@(new string[] { "Id", "Member" })">
+    <Actions Context="row">
+        @if (row.Status == "Paid")
+        {
+            <a class="btn btn-sm btn-outline-primary" href="/invoice/@row.Id">Invoice</a>
+        }
+    </Actions>
+</SimpleTable>
+
+@code {
+    private List<PaymentRow> _rows = new List<PaymentRow>();
+
+    /// <summary>Loads the payments of the member.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged)
+        {
+            _rows = PaymentCtl.GetMyRows();
+        }
+    }
+}

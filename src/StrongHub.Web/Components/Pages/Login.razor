@@ -1,0 +1,42 @@
+@page "/login"
+@inject AuthController Auth
+@inject Session Session
+@inject NavigationManager Nav
+@inject NotificationController Notifications
+
+<h2>Login</h2>
+<div style="max-width:360px">
+    <label class="form-label">Username</label>
+    <input class="form-control mb-2" @bind="_username" @bind:event="oninput" />
+    <label class="form-label">Password</label>
+    <input class="form-control mb-3" type="password" @bind="_password" @bind:event="oninput" />
+    <button class="btn btn-primary" @onclick="DoLogin">Login</button>
+    <a class="btn btn-link" href="/register">Register</a>
+    <Message Text="@_message" IsError="true" />
+</div>
+
+@code {
+    private string _username = "";
+    private string _password = "";
+    private string _message = "";
+
+    /// <summary>Tries to log in. If the data is wrong, shows the error.</summary>
+    private void DoLogin()
+    {
+        try
+        {
+            Session.Logout();
+            Auth.Login(_username, _password);
+            if (Session.IsTrainer())
+            {
+                // trainers receive their alerts when they enter
+                Notifications.CreateTrainerAlerts();
+            }
+            Nav.NavigateTo("/");
+        }
+        catch (ValidationException ex)
+        {
+            _message = ex.Message;
+        }
+    }
+}
