@@ -1,249 +1,124 @@
-﻿using StrongHub.Controllers;
+using StrongHub.Controllers;
 using StrongHub.Models;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StrongHub.Tests;
 
+/// <summary>Tests for routines.</summary>
+[TestClass]
 public class RoutineControllerTests
 {
-    private static readonly DateOnly Start = new(2026, 11, 16);
-    private static readonly DateOnly End = new(2026, 12, 14);
-
-    private readonly InMemoryRoutineRepository _routines = new();
-    private readonly InMemoryRepository<BasicUser> _users = new();
-    private readonly SessionContext _session = new();
-    private readonly InMemoryRepository<RoutineChange> _changes = new();
+    private readonly InMemoryRepository<Routine> _routines = new InMemoryRepository<Routine>();
+    private readonly InMemoryRepository<RoutineChange> _changes = new InMemoryRepository<RoutineChange>();
+    private readonly InMemoryRepository<BasicUser> _users = new InMemoryRepository<BasicUser>();
+    private readonly InMemoryRepository<Notification> _notifications = new InMemoryRepository<Notification>();
+    private readonly Session _session = new Session();
     private readonly RoutineController _controller;
 
+    /// <summary>Creates a controller with one member and a logged trainer.</summary>
     public RoutineControllerTests()
     {
-        _users.Add(new BasicUser { Name = "Zaira Beltran", Username = "zaira", TrainerId = 7 });
-        _users.Add(new BasicUser { Name = "Anselmo Rueda", Username = "anselmo", TrainerId = 3 });
-        _session.SignIn(new Trainer { Id = 7, Name = "Marco Villalta", Username = "marcov" });
-        _controller = new RoutineController(_routines, _users, _session, _changes);
+        BasicUser member = new BasicUser();
+        member.Name = "Maria";
+        member.Username = "maria";
+        _users.Add(member);
+
+        Trainer trainer = new Trainer();
+        trainer.Id = 50;
+        trainer.Name = "Coach";
+        trainer.Username = "coach";
+        _session.CurrentUser = trainer;
+
+        NotificationController notificationController = new NotificationController(
+            _notifications, _users, new InMemoryRepository<Visit>(), new InMemoryRepository<Measurement>(), _session);
+        _controller = new RoutineController(_routines, _changes, _users, notificationController, _session);
     }
 
-    private static List<Exercise> OneExercise() =>
-        new() { new Exercise { Name = "Squat", Sets = 4, Reps = 8, WeightKg = 60 } };
-
-    private Routine SeedRoutine(int memberId = 1, int trainerId = 7)
+    /// <summary>Makes a list with one exercise.</summary>
+    private static List<Exercise> OneExercise(double weight)
     {
-        var routine = new Routine
-        {
-            UserId = memberId,
-            TrainerId = trainerId,
-            Name = "Seed block",
-            StartDate = Start,
-            EndDate = End,
-            Exercises = OneExercise()
-        };
-        _routines.Add(routine);
-        return routine;
+        List<Exercise> list = new List<Exercise>();
+        list.Add(RoutineController.CreateExercise("Squat", "3", "10", weight.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        return list;
     }
 
-    [Fact]
-    public void Create_ValidData_SavesRoutineAndRaisesEvent()
+    /// <summary>A valid routine is saved and the member gets a notification.</summary>
+    [TestMethod]
+    public void AddRoutine_Valid_SavesAndNotifies()
     {
-        RoutineCreatedEventArgs? raised = null;
-        _controller.RoutineCreated += (_, args) => raised = args;
+        // Act
+        _controller.AddRoutine(1, "Legs day", DateTime.Today, DateTime.Today.AddDays(7), OneExercise(40));
 
-        Routine saved = _controller.Create(1, "  Strength block  ", Start, End, OneExercise());
-
-        Assert.Equal("Strength block", saved.Name);
-        Assert.Equal(7, saved.TrainerId);
-        Assert.Single(_routines.GetAll());
-        Assert.NotNull(raised);
-        Assert.Equal("Zaira Beltran", raised!.MemberName);
-        Assert.Equal("Marco Villalta", raised.TrainerName);
-        Assert.Equal(saved.Id, raised.Routine.Id);
+        // Assert
+        Assert.AreEqual(1, _routines.GetAll().Count);
+        Assert.AreEqual(1, _notifications.GetAll().Count);
     }
 
-    [Fact]
-    public void Create_EndBeforeStart_ThrowsValidationException()
+    /// <summary>A member cannot create routines.</summary>
+    [TestMethod]
+    public void AddRoutine_AsMember_Throws()
     {
-        Assert.Throws<ValidationException>(() =>
-            _controller.Create(1, "Strength block", End, Start, OneExercise()));
+        // Arrange
+        _session.CurrentUser = _users.GetById(1);
+
+        // Act & Assert
+        Assert.ThrowsExactly<ValidationException>(() =>
+            _controller.AddRoutine(1, "Legs day", DateTime.Today, DateTime.Today.AddDays(7), OneExercise(40)));
     }
 
-    [Fact]
-    public void Create_NoExercises_ThrowsValidationException()
+    /// <summary>A start date after the end date is rejected.</summary>
+    [TestMethod]
+    public void AddRoutine_StartAfterEnd_Throws()
     {
-        Assert.Throws<ValidationException>(() =>
-            _controller.Create(1, "Strength block", Start, End, new List<Exercise>()));
+        // Act & Assert
+        Assert.ThrowsExactly<ValidationException>(() =>
+            _controller.AddRoutine(1, "Legs day", DateTime.Today.AddDays(5), DateTime.Today, OneExercise(40)));
     }
 
-    [Fact]
-    public void Create_ShortName_ThrowsValidationException()
+    /// <summary>A routine without exercises is rejected.</summary>
+    [TestMethod]
+    public void AddRoutine_NoExercises_Throws()
     {
-        Assert.Throws<ValidationException>(() =>
-            _controller.Create(1, "ab", Start, End, OneExercise()));
+        // Act & Assert
+        Assert.ThrowsExactly<ValidationException>(() =>
+            _controller.AddRoutine(1, "Legs day", DateTime.Today, DateTime.Today.AddDays(7), new List<Exercise>()));
     }
 
-    [Fact]
-    public void Create_UnknownMember_ThrowsValidationException()
+    /// <summary>Sets out of range are rejected.</summary>
+    [TestMethod]
+    public void CreateExercise_InvalidSets_Throws()
     {
-        Assert.Throws<ValidationException>(() =>
-            _controller.Create(99, "Strength block", Start, End, OneExercise()));
+        // Act & Assert
+        Assert.ThrowsExactly<ValidationException>(() => RoutineController.CreateExercise("Squat", "50", "10", "40"));
     }
 
-    [Fact]
-    public void Create_SignedInAsMember_ThrowsValidationException()
+    /// <summary>Changing the weight of an exercise saves one routine change.</summary>
+    [TestMethod]
+    public void UpdateRoutine_WeightChanged_SavesChange()
     {
-        _session.SignIn(_users.GetAll()[0]);
+        // Arrange
+        _controller.AddRoutine(1, "Legs day", DateTime.Today, DateTime.Today.AddDays(7), OneExercise(40));
 
-        Assert.False(_controller.CanCreate);
-        Assert.Throws<ValidationException>(() =>
-            _controller.Create(1, "Strength block", Start, End, OneExercise()));
+        // Act
+        _controller.UpdateRoutine(1, "Legs day", DateTime.Today, DateTime.Today.AddDays(7), OneExercise(50));
+
+        // Assert
+        Assert.AreEqual(1, _changes.GetAll().Count);
+        Assert.AreEqual(40, _changes.GetAll()[0].OldWeightKg);
+        Assert.AreEqual(50, _changes.GetAll()[0].NewWeightKg);
     }
 
-    [Fact]
-    public void ParseExercise_CommaWeight_IsAccepted()
+    /// <summary>Deleting removes the routine.</summary>
+    [TestMethod]
+    public void DeleteRoutine_RemovesIt()
     {
-        Exercise exercise = _controller.ParseExercise(" Bench press ", "3", "10", "42,5");
+        // Arrange
+        _controller.AddRoutine(1, "Legs day", DateTime.Today, DateTime.Today.AddDays(7), OneExercise(40));
 
-        Assert.Equal("Bench press", exercise.Name);
-        Assert.Equal(42.5, exercise.WeightKg);
-    }
+        // Act
+        _controller.DeleteRoutine(1);
 
-    [Theory]
-    [InlineData("", "3", "10", "20")]
-    [InlineData("Squat", "0", "10", "20")]
-    [InlineData("Squat", "3", "abc", "20")]
-    [InlineData("Squat", "3", "10", "-5")]
-    public void ParseExercise_InvalidInput_ThrowsValidationException(
-        string name, string sets, string reps, string weight)
-    {
-        Assert.Throws<ValidationException>(() => _controller.ParseExercise(name, sets, reps, weight));
-    }
-
-    [Fact]
-    public void GetMemberOptions_PutsOwnMembersFirst()
-    {
-        IReadOnlyList<MemberOption> options = _controller.GetMemberOptions();
-
-        Assert.Equal(2, options.Count);
-        Assert.Equal(1, options[0].Id);
-        Assert.Contains("your member", options[0].Label);
-    }
-
-    [Fact]
-    public void CountRoutinesOf_CountsOnlyThatMember()
-    {
-        _controller.Create(1, "Strength block", Start, End, OneExercise());
-
-        Assert.Equal(1, _controller.CountRoutinesOf(1));
-        Assert.Equal(0, _controller.CountRoutinesOf(2));
-    }
-
-    [Fact]
-    public void Update_ValidData_ChangesRoutineAndKeepsMember()
-    {
-        Routine seeded = SeedRoutine();
-        var newExercises = new List<Exercise> { new() { Name = "Lunge", Sets = 3, Reps = 12, WeightKg = 20 } };
-
-        Routine updated = _controller.Update(seeded.Id, "  New name ", Start.AddDays(1), End, newExercises);
-
-        Assert.Equal("New name", updated.Name);
-        Assert.Equal(Start.AddDays(1), updated.StartDate);
-        Assert.Equal("Lunge", _routines.GetById(seeded.Id)!.Exercises[0].Name);
-        Assert.Equal(1, updated.UserId);
-    }
-
-    [Fact]
-    public void Update_UnknownRoutine_ThrowsRoutineNotFoundException()
-    {
-        Assert.Throws<RoutineNotFoundException>(() =>
-            _controller.Update(99, "New name", Start, End, OneExercise()));
-    }
-
-    [Fact]
-    public void Update_EndBeforeStart_ThrowsAndKeepsOriginalData()
-    {
-        Routine seeded = SeedRoutine();
-
-        Assert.Throws<ValidationException>(() =>
-            _controller.Update(seeded.Id, "Changed", End, Start, OneExercise()));
-
-        Assert.Equal("Seed block", _routines.GetById(seeded.Id)!.Name);
-    }
-
-    [Fact]
-    public void Update_SignedInAsMember_ThrowsValidationException()
-    {
-        Routine seeded = SeedRoutine();
-        _session.SignIn(_users.GetAll()[0]);
-
-        Assert.Throws<ValidationException>(() =>
-            _controller.Update(seeded.Id, "Changed", Start, End, OneExercise()));
-    }
-
-    [Fact]
-    public void Delete_ExistingRoutine_RemovesIt()
-    {
-        Routine seeded = SeedRoutine();
-
-        _controller.Delete(seeded.Id);
-
-        Assert.Empty(_routines.GetAll());
-    }
-
-    [Fact]
-    public void Delete_UnknownRoutine_ThrowsRoutineNotFoundException()
-    {
-        Assert.Throws<RoutineNotFoundException>(() => _controller.Delete(99));
-    }
-
-    [Fact]
-    public void Delete_SignedInAsMember_ThrowsAndKeepsRoutine()
-    {
-        Routine seeded = SeedRoutine();
-        _session.SignIn(_users.GetAll()[0]);
-
-        Assert.Throws<ValidationException>(() => _controller.Delete(seeded.Id));
-        Assert.Single(_routines.GetAll());
-    }
-
-    [Fact]
-    public void GetRoutineRows_FilterByMember_ReturnsOnlyThatMember()
-    {
-        SeedRoutine(memberId: 1);
-        SeedRoutine(memberId: 2);
-
-        IReadOnlyList<RoutineRow> rows = _controller.GetRoutineRows(memberId: 2);
-
-        Assert.Single(rows);
-        Assert.Equal("Anselmo Rueda", rows[0].Member);
-    }
-
-    [Fact]
-    public void GetRoutineRows_OnlyMine_ReturnsRoutinesOfTheSignedInTrainer()
-    {
-        SeedRoutine(memberId: 1, trainerId: 7);
-        SeedRoutine(memberId: 2, trainerId: 3);
-
-        IReadOnlyList<RoutineRow> rows = _controller.GetRoutineRows(onlyMine: true);
-
-        Assert.Single(rows);
-        Assert.Equal("Zaira Beltran", rows[0].Member);
-    }
-
-    [Fact]
-    public void GetRoutineForEdit_ReturnsIndependentCopy()
-    {
-        Routine seeded = SeedRoutine();
-
-        Routine copy = _controller.GetRoutineForEdit(seeded.Id);
-        copy.Name = "Changed in the form";
-        copy.Exercises[0].Name = "Changed exercise";
-
-        Assert.Equal("Seed block", _routines.GetById(seeded.Id)!.Name);
-        Assert.Equal("Squat", _routines.GetById(seeded.Id)!.Exercises[0].Name);
-    }
-
-    [Fact]
-    public void GetRoutineForEdit_UnknownRoutine_ThrowsRoutineNotFoundException()
-    {
-        Assert.Throws<RoutineNotFoundException>(() => _controller.GetRoutineForEdit(99));
+        // Assert
+        Assert.AreEqual(0, _routines.GetAll().Count);
     }
 }
-

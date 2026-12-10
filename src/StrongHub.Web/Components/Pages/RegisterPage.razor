@@ -1,0 +1,55 @@
+@page "/register"
+@inject RegisterController RegisterCtl
+
+<h2>Register</h2>
+<div style="max-width:360px">
+    <label class="form-label">Full name</label>
+    <input class="form-control mb-2" @bind="_name" @bind:event="oninput" />
+    <label class="form-label">Username</label>
+    <input class="form-control mb-2" @bind="_username" @bind:event="oninput" />
+    <label class="form-label">Password (at least 6 characters)</label>
+    <input class="form-control mb-2" type="password" @bind="_password" @bind:event="oninput" />
+    <label class="form-label">Age</label>
+    <input class="form-control mb-2" @bind="_age" @bind:event="oninput" />
+    <label class="form-label">Weight (kg)</label>
+    <input class="form-control mb-2" @bind="_weight" @bind:event="oninput" />
+    <label class="form-label">Height (m)</label>
+    <input class="form-control mb-2" @bind="_height" @bind:event="oninput" />
+    <p>BMI: @(Bmi > 0 ? Bmi.ToString() : "-")</p>
+    <button class="btn btn-primary" @onclick="Save">Save</button>
+    <a class="btn btn-link" href="/login">Back to login</a>
+    <Message Text="@_message" IsError="_isError" />
+</div>
+
+@code {
+    private string _name = "";
+    private string _username = "";
+    private string _password = "";
+    private string _age = "";
+    private string _weight = "";
+    private string _height = "";
+    private string _message = "";
+    private bool _isError;
+
+    /// <summary>BMI calculated while the user types.</summary>
+    private double Bmi
+    {
+        get { return RegisterController.PreviewBmi(_weight, _height); }
+    }
+
+    /// <summary>Saves the new member. Shows the error if some data is not valid.</summary>
+    private void Save()
+    {
+        try
+        {
+            RegisterCtl.Register(_name, _username, _password, _age, _weight, _height);
+            _message = "Account created. You can log in now.";
+            _isError = false;
+        }
+        catch (ValidationException ex)
+        {
+            _message = ex.Message;
+            _isError = true;
+        }
+    }
+}

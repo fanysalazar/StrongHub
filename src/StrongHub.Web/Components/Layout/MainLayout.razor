@@ -1,0 +1,41 @@
+@inherits LayoutComponentBase
+@inject Session Session
+
+<nav class="navbar navbar-expand navbar-dark bg-dark px-3">
+    <a class="navbar-brand" href="/">StrongHub</a>
+    @if (Session.CurrentUser != null)
+    {
+        <ul class="navbar-nav me-auto flex-wrap">
+            @if (Session.IsAdmin())
+            {
+                <li class="nav-item"><a class="nav-link" href="/admin/payments">Payments</a></li>
+                <li class="nav-item"><a class="nav-link" href="/admin/users">Users</a></li>
+            }
+            else if (Session.IsTrainer())
+            {
+                <li class="nav-item"><a class="nav-link" href="/routines">Routines</a></li>
+                <li class="nav-item"><a class="nav-link" href="/trainers">Trainers</a></li>
+                <li class="nav-item"><a class="nav-link" href="/shame">Shame badges</a></li>
+                <li class="nav-item"><a class="nav-link" href="/timeline">Alerts</a></li>
+            }
+            else
+            {
+                <li class="nav-item"><a class="nav-link" href="/my-routine">My routine</a></li>
+                <li class="nav-item"><a class="nav-link" href="/history">History</a></li>
+                <li class="nav-item"><a class="nav-link" href="/classes">Classes</a></li>
+                <li class="nav-item"><a class="nav-link" href="/trainers">Trainers</a></li>
+                <li class="nav-item"><a class="nav-link" href="/visits">Visits</a></li>
+                <li class="nav-item"><a class="nav-link" href="/badges">Badges</a></li>
+                <li class="nav-item"><a class="nav-link" href="/timeline">Timeline</a></li>
+                <li class="nav-item"><a class="nav-link" href="/statistics">Statistics</a></li>
+                <li class="nav-item"><a class="nav-link" href="/my-payments">Payments</a></li>
+            }
+        </ul>
+        <span class="navbar-text me-3">@Session.CurrentUser.Name</span>
+        <a class="btn btn-outline-light btn-sm" href="/logout">Log out</a>
+    }
+</nav>
+
+<main class="container py-4">
+    @Body
+</main>

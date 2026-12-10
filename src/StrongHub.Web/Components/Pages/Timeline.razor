@@ -1,0 +1,46 @@
+@page "/timeline"
+@inherits AuthPage
+@inject NotificationController NotificationCtl
+
+<h2>Timeline</h2>
+@if (IsLogged && Session.IsTrainer())
+{
+    <div class="row g-2 mb-3" style="max-width:520px">
+        <div class="col-auto pt-2">Alert after days without visits:</div>
+        <div class="col-3"><input type="number" min="1" max="90" class="form-control" @bind="_days" /></div>
+        <div class="col-auto"><button class="btn btn-primary" @onclick="SaveDays">Save and check now</button></div>
+    </div>
+}
+<SimpleTable Items="_rows" />
+
+@code {
+    private int _days = 7;
+    private List<NotificationRow> _rows = new List<NotificationRow>();
+
+    /// <summary>Loads the notifications of the logged user.</summary>
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (IsLogged)
+        {
+            _days = NotificationCtl.AlertDays;
+            _rows = NotificationCtl.GetMyNotifications();
+        }
+    }
+
+    /// <summary>Saves the number of days and creates the alerts again.</summary>
+    private void SaveDays()
+    {
+        if (_days < 1)
+        {
+            _days = 1;
+        }
+        if (_days > 90)
+        {
+            _days = 90;
+        }
+        NotificationCtl.AlertDays = _days;
+        NotificationCtl.CreateTrainerAlerts();
+        _rows = NotificationCtl.GetMyNotifications();
+    }
+}

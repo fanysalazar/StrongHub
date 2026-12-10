@@ -1,0 +1,62 @@
+@typeparam TItem
+
+@* Shows a list of objects as a table. Each public property is one column. *@
+@if (Items == null || Items.Count == 0)
+{
+    <p class="text-muted">No data to show.</p>
+}
+else
+{
+    <table class="table table-sm table-striped">
+        <thead>
+            <tr>
+                @foreach (var column in _columns)
+                {
+                    <th>@column.Name</th>
+                }
+                @if (Actions != null)
+                {
+                    <th></th>
+                }
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (TItem item in Items)
+            {
+                <tr>
+                    @foreach (var column in _columns)
+                    {
+                        <td>@column.GetValue(item)</td>
+                    }
+                    @if (Actions != null)
+                    {
+                        <td>@Actions(item)</td>
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    /// <summary>The rows to show.</summary>
+    [Parameter]
+    public List<TItem> Items { get; set; }
+
+    /// <summary>Optional buttons shown at the end of each row.</summary>
+    [Parameter]
+    public RenderFragment<TItem> Actions { get; set; }
+
+    /// <summary>Names of the properties that must not be shown (for example "Id").</summary>
+    [Parameter]
+    public string[] Hide { get; set; } = new string[0];
+
+    private List<System.Reflection.PropertyInfo> _columns = new List<System.Reflection.PropertyInfo>();
+
+    /// <summary>Finds the columns: all public properties except the hidden ones.</summary>
+    protected override void OnParametersSet()
+    {
+        _columns.Clear();
+        _columns.AddRange(typeof(TItem).GetProperties().Where(property => !Hide.Contains(property.Name)));
+    }
+}
